@@ -574,7 +574,7 @@ THICKET_SLOW = 2
 TOLD_MEMORY = 10
 # Windfalls: about once in WINDFALL_DAYS days a fruiting tree drops WINDFALL_FRUIT portions of fruit, or a carcass leaves
 # WINDFALL_MEAT of meat, where no animal sees it, hidden by terrain if it can be. 0 days for none.
-WINDFALL_DAYS = 7.0
+WINDFALL_DAYS = 90.0
 WINDFALL_FRUIT = 40
 WINDFALL_MEAT = 10
 TOLD_PILES = {"meat_pile_closeness": "meat", "fruit_pile_closeness": "fruit", "stone_pile_closeness": "stone",
