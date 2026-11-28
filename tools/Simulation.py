@@ -573,7 +573,8 @@ THICKET_SLOW = 2
 # TOLD_MEMORY turns, sensed and sought as one in sight. 0 for none.
 TOLD_MEMORY = 10
 # Windfalls: about once in WINDFALL_DAYS days a fruiting tree drops WINDFALL_FRUIT portions of fruit, or a carcass leaves
-# WINDFALL_MEAT of meat, where no animal sees it, hidden by terrain if it can be. 0 days for none.
+# WINDFALL_MEAT of meat, only deep in a thicket (most neighbours ridge or thicket), where fewest animals see it;
+# with no thicket, none falls. 0 days for none.
 WINDFALL_DAYS = 90.0
 WINDFALL_FRUIT = 40
 WINDFALL_MEAT = 10
@@ -10416,20 +10417,33 @@ class Simulation:
         if (next_draw() >> 11) / 9007199254740992.0 >= 1.0 / (WINDFALL_DAYS * DAY_LENGTH):
             return
         fruit = next_draw() % 2 == 0
-        best, best_seen, best_hidden = None, 0, False
+        # Only deep in a thicket: a thicket square with the most of its eight neighbours ridge or thicket; of 64 drawn,
+        # the one fewest animals see. With no thicket, none falls.
+        deep, most = [], 0
+        for y in range(self.height):
+            for x in range(self.width):
+                if self.sea(x, y) or self.relief_at(x, y) != 2:
+                    continue
+                around_it = sum(1 for dy in (-1, 0, 1) for dx in (-1, 0, 1) if (dx or dy) and self.relief_at((x + dx) % self.width, y + dy))
+                if around_it < most:
+                    continue
+                if around_it > most:
+                    deep = []
+                most = around_it
+                deep.append((x, y))
+        if not deep:
+            return
+        best, best_seen = None, 0
         for _ in range(64):
-            x, y = next_draw() % self.width, next_draw() % self.height
-            if self.sea(x, y) or self.relief_at(x, y) == 1:
-                continue
-            hidden = self.relief_at(x, y) == 2 or any(self.relief_at(x + dx, y + dy) for dy in (-1, 0, 1) for dx in (-1, 0, 1))
+            x, y = deep[next_draw() % len(deep)]
             seen = 0
             for dx, dy in nearby_offsets(MAX_SIGHT):
                 for other in self._cells.get(((x + dx) % self.width, y + dy), ()):
                     if other.alive and other.species != "plant" and abs(other.x - x) + abs(other.y - y) <= self._sight_now(other) and self.in_view(other, x, y):
                         seen += 1
-            if best is None or seen < best_seen or (seen == best_seen and hidden and not best_hidden):
-                best, best_seen, best_hidden = (x, y), seen, hidden
-            if seen == 0 and hidden:
+            if best is None or seen < best_seen:
+                best, best_seen = (x, y), seen
+            if seen == 0:
                 break
         if best is None:
             return

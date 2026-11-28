@@ -6027,6 +6027,25 @@ class LandTests(unittest.TestCase):
         seer.told_place = ("fruit", 8, 5, simulation.turn - 1)
         self.assertIsNone(simulation._told_pile(seer, "fruit"))
 
+    def test_windfalls_fall_only_deep_in_a_thicket_and_none_with_no_thicket(self):
+        sm = simulation_module
+        simulation = Simulation(12, 12, 0, seed=3)
+        days = sm.WINDFALL_DAYS
+        sm.WINDFALL_DAYS = 0.001
+        try:
+            simulation._take_turn()
+            self.assertEqual(len(simulation.windfalls), 0)
+            for y in range(4, 7):
+                for x in range(4, 7):
+                    simulation.set_relief(x, y, 2)
+            simulation.set_relief(9, 9, 2)
+            simulation._take_turn()
+            self.assertEqual(len(simulation.windfalls), 1)
+            self.assertGreater(simulation.fruit_piles.get((5, 5), 0) + simulation.meat_piles.get((5, 5), 0), 0)
+            self.assertEqual(simulation.fruit_piles.get((9, 9), 0) + simulation.meat_piles.get((9, 9), 0), 0)
+        finally:
+            sm.WINDFALL_DAYS = days
+
     def test_order_agreement_credited_to_the_caller_it_heard_felt_either_way(self):
         sm = simulation_module
         simulation = Simulation(30, 30, 0, seed=1)
