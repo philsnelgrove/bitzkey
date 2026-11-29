@@ -418,6 +418,9 @@ class SetupScreen:
         settings = len(self.form.settings)
         card = pg.Rect(0, 0, UI(640), UI(110 + settings * self.ROW_HEIGHT + self.IMPORT_HEIGHT + 110))
         card.center = (width // 2, height // 2)
+        # Taller than the window, it moves down to show its heading, using the room below its buttons (they sit UI(42)
+        # above its foot), but never so far that they are cut off.
+        card.top = max(card.top, min(UI(8), height - card.height + UI(36)))
         rows = [pg.Rect(card.left + UI(20), card.top + UI(104 + index * self.ROW_HEIGHT), card.width - UI(40),
                         UI(self.ROW_HEIGHT - 6)) for index in range(settings)]
         section = pg.Rect(card.left + UI(20), rows[-1].bottom + UI(14), card.width - UI(40), UI(self.IMPORT_HEIGHT - 14))
