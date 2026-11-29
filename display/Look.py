@@ -139,7 +139,7 @@ def _paint(surface: pg.Surface, colour, alpha: "np.ndarray") -> None:
     del rgb, below
 
 
-def bitzkey_layer(dna: int, radius: int, ring_width: int = RING_WIDTH, alive: bool = True) -> pg.Surface:
+def bitzkey_layer(dna: int, radius: int, ring_width: int = RING_WIDTH, alive: bool = True, light: int = -1) -> pg.Surface:
     """A poker chip, lit from the top left: its edge in the ring's colour with lighter inserts, its face the social
     background's (or the dot's, too small for an icon) carrying the species icon in the dot's, a shine on the top
     left and a soft shadow below to the right, as the C++ version draws it."""
@@ -156,18 +156,22 @@ def bitzkey_layer(dna: int, radius: int, ring_width: int = RING_WIDTH, alive: bo
     centre = reach + 0.5
     xs, ys = np.meshgrid(np.arange(2 * reach + 1) + 0.5 - centre, np.arange(2 * reach + 1) + 0.5 - centre, indexing="ij")
     distance = np.hypot(xs, ys)
-    shade = np.hypot(xs - drop, ys - drop)  # the shadow, softened at its edge
-    _paint(layer, (0, 0, 0), 0.38 * np.clip((outer + 1 - shade) / (outer * 0.35 + 1), 0, 1))
+    # Lit from the top left, with its shadow; or from the way the sun lies (see LIGHT_WAYS), the world casting its shadow.
+    way = -0.75 * math.pi if light < 0 else light * 2 * math.pi / LIGHT_WAYS
+    light_x, light_y = math.cos(way), math.sin(way)
+    if light < 0:
+        shade = np.hypot(xs - drop, ys - drop)  # the shadow, softened at its edge
+        _paint(layer, (0, 0, 0), 0.38 * np.clip((outer + 1 - shade) / (outer * 0.35 + 1), 0, 1))
     coverage = np.clip(outer + 0.5 - distance, 0, 1)
     turn = (np.arctan2(ys, xs) + math.pi) / (2 * math.pi) * CHIP_INSERTS
     inserts = (turn - np.floor(turn) < 0.4) & (distance > face_radius) & (outer >= 5)
-    light = (1 + 0.2 * (-xs - ys) / (outer * math.sqrt(2))) * (1 - 0.25 * np.clip((distance - (outer - 1.5)) / 1.5, 0, 1))
+    lit = (1 + 0.2 * (xs * light_x + ys * light_y) / outer) * (1 - 0.25 * np.clip((distance - (outer - 1.5)) / 1.5, 0, 1))
     groove = (np.abs(distance - face_radius) < 0.7) & (outer >= 5)
     base = np.zeros(distance.shape + (3,))
     base[distance <= face_radius] = social if icon else dot
     base[(distance > face_radius) & ~inserts] = ring
     base[inserts] = _mixed(ring, (255, 255, 255), 0.55)
-    base *= (light * np.where(groove, 0.7, 1.0))[:, :, None]  # lit from the top left; the groove round the face darker
+    base *= (lit * np.where(groove, 0.7, 1.0))[:, :, None]  # lit toward the light; the groove round the face darker
     _paint(layer, np.clip(base, 0, 255), coverage)
     if icon:
         species = str(decode_body(dna)["species"])
@@ -175,8 +179,10 @@ def bitzkey_layer(dna: int, radius: int, ring_width: int = RING_WIDTH, alive: bo
         for dx, dy in outline_offsets(max(1, int(face_radius / 6))):
             draw_icon(layer, species, (reach + dx, reach + dy), half, outline)
         draw_icon(layer, species, (reach, reach), half, dot)
-    shine_x, shine_y = -outer * 0.35, -outer * 0.42
-    off = np.hypot((xs - shine_x) / 1.25, ys - shine_y) / (outer * 0.5)
+    shine_x, shine_y = outer * 0.5 * light_x, outer * 0.55 * light_y
+    along = (xs - shine_x) * light_x + (ys - shine_y) * light_y
+    across = -(xs - shine_x) * light_y + (ys - shine_y) * light_x
+    off = np.hypot(along, across / 1.25) / (outer * 0.5)  # wider across the light than along it
     _paint(layer, (255, 255, 255), np.where(off < 1, (0.42 if alive else 0.15) * (1 - off * off) * np.clip(outer - 0.5 - distance, 0, 1), 0))
     if not alive:
         width = max(2, outer // 3)
@@ -186,19 +192,19 @@ def bitzkey_layer(dna: int, radius: int, ring_width: int = RING_WIDTH, alive: bo
 
 
 def draw_bitzkey(surface: pg.Surface, dna: int, point: tuple[int, int], radius: int,
-                 ring_width: int = RING_WIDTH, alive: bool = True, opacity: float = 1.0) -> None:
+                 ring_width: int = RING_WIDTH, alive: bool = True, opacity: float = 1.0, light: int = -1) -> None:
     """A Bitzkey as a poker chip (see bitzkey_layer), each look drawn once and kept (see LOOKS_KEPT). With `opacity`
     below 1, it is drawn that faint, as a decaying corpse fades away."""
     if opacity <= 0:
         return
     shades = tuple(channel // LOOK_SHADES for word in (mind_word(dna), body_word(dna), social_word(dna))
                    for channel in genome_colour(word)[:3])
-    key = (decode_body(dna)["species"], shades, radius, ring_width, alive)
+    key = (decode_body(dna)["species"], shades, radius, ring_width, alive, light)
     layer = _chips.pop(key, None)  # taken out and put back, so the dict runs from least to most recently drawn
     if layer is None:
         if len(_chips) >= LOOKS_KEPT:
             del _chips[next(iter(_chips))]
-        layer = bitzkey_layer(dna, radius, ring_width, alive)
+        layer = bitzkey_layer(dna, radius, ring_width, alive, light)
     _chips[key] = layer
     reach = layer.get_width() // 2
     if opacity < 1:
@@ -424,3 +430,109 @@ def draw_crown(surface: pg.Surface, point: tuple[int, int], radius: int, rank: i
             reach = inner if corner % 2 else outer
             corners.append((cx + round(reach * math.cos(angle)), cy + round(reach * math.sin(angle))))
         pg.draw.polygon(surface, (250, 228, 140), corners)
+
+def ring_places(reaches: list[int], gap: int = 1) -> list[tuple[float, float]]:
+    """Where each of a square's Bitzkeys goes, as offsets from its centre, for their reaches (dot and ring) largest
+    first: the largest at the centre, the rest in rings round it by size, `gap` pixels apart, so none covers another.
+    Rings spill past the square when it is crowded."""
+    places = [(0.0, 0.0)] * len(reaches)
+
+    def width(index: int, radius: float) -> float:
+        return 2 * math.asin(min(1.0, (reaches[index] + gap / 2) / radius))
+
+    following, inner = 1, (reaches[0] if reaches else 0)
+    while following < len(reaches):
+        radius = inner + gap + reaches[following]
+        used, end = 0.0, following
+        while end < len(reaches):
+            need = width(end, radius)
+            if end > following and used + need > 2 * math.pi + 1e-9:
+                break
+            used += need
+            end += 1
+        spare = max(0.0, 2 * math.pi - used) / (end - following)
+        at = -math.pi / 2  # from the top, clockwise
+        for index in range(following, end):
+            need = width(index, radius)
+            middle = at + need / 2
+            places[index] = (radius * math.cos(middle), radius * math.sin(middle))
+            at += need + spare
+        inner = radius + reaches[following]
+        following = end
+    return places
+
+
+def draw_rock(surface: pg.Surface, cx: int, cy: int, size: int, variant: int) -> None:
+    """A ridge standing on the globe, close up: a rock `size` across, its foot at (cx, cy + size / 2)."""
+    lean = (variant % 3 - 1) * 0.06
+
+    def at(x: float, y: float) -> tuple[int, int]:
+        return cx + round((x + lean * (0.5 - y)) * size), cy + round(y * size)
+
+    pg.draw.polygon(surface, (112, 102, 92), [at(-0.48, 0.5), at(-0.34, 0.02), at(-0.06, -0.38), at(0.22, -0.2), at(0.42, 0.12), at(0.48, 0.5)])
+    pg.draw.polygon(surface, (168, 156, 140), [at(-0.34, 0.02), at(-0.06, -0.38), at(0.0, 0.1), at(-0.3, 0.42)])  # its lit face
+    pg.draw.polygon(surface, (78, 70, 64), [at(0.22, -0.2), at(0.42, 0.12), at(0.48, 0.5), at(0.2, 0.5)])  # its shaded face
+
+
+def draw_bush(surface: pg.Surface, cx: int, cy: int, size: int, variant: int) -> None:
+    """A thicket standing on the globe, close up: a bush `size` across, its foot at (cx, cy + size / 2)."""
+    shift = (variant % 3 - 1) * 0.05
+    for x, y, r, colour in ((-0.22, 0.22, 0.26, (30, 74, 36)), (0.22, 0.24, 0.25, (30, 74, 36)), (0.0, -0.02, 0.32, (40, 96, 44)),
+                            (-0.1, -0.12, 0.14, (74, 132, 66))):  # the last lit from the upper left
+        pg.draw.circle(surface, colour, (cx + round((x + shift) * size), cy + round(y * size)), max(1, round(r * size)))
+
+# `light` in draw_bitzkey, 0 to LIGHT_WAYS - 1, is the way the sun lies on the screen, clockwise from the east; -1, as in
+# portraits, lights it from the top left with a soft shadow painted below.
+LIGHT_WAYS = 8
+
+
+def light_way(screen_x: float, screen_y: float) -> int:
+    if not screen_x and not screen_y:
+        return -1
+    return round(math.atan2(screen_y, screen_x) / (2 * math.pi) * LIGHT_WAYS) % LIGHT_WAYS
+
+
+# The sun, as the C++ version has it: over the middle of the day's half of the map, gliding west a day's width each
+# DAY_LENGTH turns (`turn` may fall between turns), over the equator in the mild seasons, south of it in the northern
+# winter and north in the southern, up to SUN_TILT. Its way in the globe's frame: x east at the map's middle column, y
+# toward the north pole, z out of the map's middle.
+SUN_TILT = math.radians(23.4)
+SHADOW_LONGEST = 4.0
+
+
+def sun_at(turn: float, width: int, day_length: int, year_length: int) -> tuple[float, float, float]:
+    if width <= 0 or day_length <= 0:
+        return 0.0, 0.0, 1.0
+    noon = (-(turn % day_length) * width / day_length + 0.75 * width) % width
+    phase = (turn % year_length) / year_length if year_length > 0 else 0.125
+    tilt = -SUN_TILT * math.sin(2 * math.pi * (phase - 0.125))  # south in the northern winter
+    longitude = (noon / width - 0.5) * 2 * math.pi
+    return math.cos(tilt) * math.sin(longitude), math.sin(tilt), math.cos(tilt) * math.cos(longitude)
+
+
+def sun_light(sun, map_x, map_y, width: int, height: int):
+    """The sun seen from a point of the map (in squares; numbers or numpy arrays): the sine of its height, and its way
+    along the ground toward the east and the north."""
+    latitude, longitude = (0.5 - map_y / height) * math.pi, (map_x / width - 0.5) * 2 * math.pi
+    sin_lat, cos_lat, sin_long, cos_long = np.sin(latitude), np.cos(latitude), np.sin(longitude), np.cos(longitude)
+    sx, sy, sz = sun
+    return (sx * cos_lat * sin_long + sy * sin_lat + sz * cos_lat * cos_long, sx * cos_long - sz * sin_long,
+            -sx * sin_lat * sin_long + sy * cos_lat - sz * sin_lat * cos_long)
+
+
+def daylight(rise):
+    """0 by night to 1 by day, through the twilight."""
+    t = np.clip((rise + 0.1) / 0.22, 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def twilight(rise):
+    """The glow of dawn and dusk, 0 to 1."""
+    return np.clip(1 - np.abs(rise - 0.02) / 0.14, 0, 1)
+
+
+def shadow_length(rise: float, east: float, north: float) -> float:
+    """How long a shadow falls for each unit of height, the sun that high."""
+    if rise <= 0.02:
+        return 0.0
+    return min(SHADOW_LONGEST, math.hypot(east, north) / rise)

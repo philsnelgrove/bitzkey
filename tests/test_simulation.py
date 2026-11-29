@@ -6046,6 +6046,28 @@ class LandTests(unittest.TestCase):
         finally:
             sm.WINDFALL_DAYS = days
 
+    def test_following_a_told_place_is_tallied_by_how_it_ended(self):
+        simulation = Simulation(12, 12, 0, seed=3)
+        comer = simulation._add_agent(encode_dna("omnivore", size=3), 2, 5)
+        loser = simulation._add_agent(encode_dna("omnivore", size=3), 2, 8)
+        forgetter = simulation._add_agent(encode_dna("omnivore", size=3), 2, 10)
+        simulation._index_cells()
+        simulation.fruit_piles[(8, 5)] = 5
+        simulation.fruit_piles[(9, 10)] = 5
+        comer.told_place = ("fruit", 8, 5, simulation.turn + 3)
+        loser.told_place = ("fruit", 8, 8, simulation.turn + 3)
+        forgetter.told_place = ("fruit", 9, 10, simulation.turn - 1)
+        for hearer in (comer, loser, forgetter):
+            hearer.told_follow = (6, 6, False)
+        comer.x = 7
+        simulation._settle_told()
+        tally = simulation.follow_tally
+        self.assertEqual((tally["ended"], tally["arrived"], tally["gone_first"], tally["lapsed"]), (3, 1, 1, 1))
+        self.assertEqual((tally["came_nearer"], tally["from_steps"], tally["closest_steps"]), (1, 18, 13))
+        self.assertEqual(comer.told_follow[0], -1)
+        simulation._settle_told()
+        self.assertEqual(tally["ended"], 3)
+
     def test_order_agreement_credited_to_the_caller_it_heard_felt_either_way(self):
         sm = simulation_module
         simulation = Simulation(30, 30, 0, seed=1)

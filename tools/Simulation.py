@@ -1802,6 +1802,7 @@ class Bitzkey:
     order_credit: float = 0.0
     order_hearers: int = 0
     told_place: tuple = ("", 0, 0, -1)  # a told pile's kind, square and last turn remembered (see TOLD_MEMORY)
+    told_follow: tuple = (-1, 0, False)  # measured only: steps away when told (-1: not followed), nearest since, a windfall
     meant_by_deed: bool = False  # whether the word last heard was a deed-word, meant_deed its deed
     judged_by_deed: bool = False
     echo_turn: int = -1  # the last turn it said a deed-word back, doing its guess
@@ -2713,6 +2714,9 @@ class Simulation:
         self.relief_grown = False
         self.windfalls: list[list] = []  # those lying: x, y, kind, turn, eaters, told eaters
         self.windfall_tally = {"made": 0, "gone": 0, "found": 0, "eaters": 0, "told_eaters": 0, "told": 0, "told_of_windfalls": 0}
+        # How told places ended, since loaded (see _settle_told), as the C++ version's FollowTally.
+        self.follow_tally = dict.fromkeys(("ended", "arrived", "gone_first", "lapsed", "replaced", "died", "came_nearer", "from_steps",
+                                           "closest_steps", "windfall_ended", "windfall_arrived", "windfall_came_nearer"), 0)
         self.wagons: list[list] = []  # every wagon made: [x, y, its hitcher or -1, what it holds beyond its hitcher's own load]
         self.parked: dict[tuple[int, int], list[int]] = {}  # the wagons no one drags, by their squares
         self.arable: set[tuple[int, int]] = set()  # worked land
@@ -4774,6 +4778,7 @@ class Simulation:
         if self._any_piles:
             self._spoil_piles()
             self._rot_materials()
+        self._settle_told()
         self._settle_windfalls()
         self._drop_windfall()
         self._go_fallow()
@@ -10395,9 +10400,51 @@ class Simulation:
         pile = self._nearest_pile(pointer, self._sight_now(pointer), getattr(self, kind + "_piles"))  # the one it sees
         if pile is None:
             return
+        again = hearer.told_follow[0] >= 0 and hearer.told_place[1:3] == (pile[0], pile[1])
+        if hearer.told_follow[0] >= 0 and not again:
+            self._end_told(hearer, "replaced")
         hearer.told_place = (kind, pile[0], pile[1], self.turn + TOLD_MEMORY)
         self.windfall_tally["told"] += 1
-        self.windfall_tally["told_of_windfalls"] += sum(fall[0] == pile[0] and fall[1] == pile[1] for fall in self.windfalls)
+        windfall = any(fall[0] == pile[0] and fall[1] == pile[1] for fall in self.windfalls)
+        self.windfall_tally["told_of_windfalls"] += windfall
+        if not again:
+            steps = abs(hearer.x - pile[0]) + abs(hearer.y - pile[1])
+            hearer.told_follow = (steps, steps, windfall)
+
+    def _end_told(self, hearer: Bitzkey, why: str) -> None:
+        tally = self.follow_tally
+        start, closest, windfall = hearer.told_follow
+        tally["ended"] += 1
+        tally[why] += 1
+        tally["from_steps"] += start
+        tally["closest_steps"] += closest
+        tally["came_nearer"] += closest < start
+        if windfall:
+            tally["windfall_ended"] += 1
+            tally["windfall_arrived"] += why == "arrived"
+            tally["windfall_came_nearer"] += closest < start
+        hearer.told_follow = (-1, 0, False)
+
+    def _settle_told(self) -> None:
+        """Each turn, how each told hearer has fared (measured only)."""
+        if TOLD_MEMORY <= 0:
+            return
+        for hearer in self.agents:
+            start, closest, windfall = hearer.told_follow
+            if start < 0:
+                continue
+            if not hearer.alive:
+                self._end_told(hearer, "died")
+                continue
+            kind, x, y, until = hearer.told_place
+            steps = abs(hearer.x - x) + abs(hearer.y - y)
+            hearer.told_follow = (start, min(closest, steps), windfall)
+            if steps <= 1:
+                self._end_told(hearer, "arrived")
+            elif getattr(self, kind + "_piles").get((x, y), 0) <= 0:
+                self._end_told(hearer, "gone_first")
+            elif until < self.turn:
+                self._end_told(hearer, "lapsed")
 
     def _drop_windfall(self) -> None:
         """See WINDFALL_DAYS: drawn from the turn alone, as the C++ version does, so the world's own draws are untouched."""

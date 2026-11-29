@@ -20,7 +20,8 @@ from display.Report import Report
 from display.Inspector import draw_details, draw_portrait
 from display.Look import (MAP_MARKS_RADIUS, draw_crown, draw_flag, draw_gear, draw_hide, genome_colour, DOT_RADIUS_RANGE, EXPORTING, GRASS, GRID, GROUND_VARIANTS, GROUNDS, NIGHT, RING_WIDTH, SEA_GRASS, TEXTURE_FROM,
                           grass_tuft, ground_tile, bitzkey_layer, dot_radius, draw_pile, draw_reticle,
-                          map_dot_radii, draw_bitzkey, sea_colour, zone_colour)
+                          map_dot_radii, draw_bitzkey, sea_colour, zone_colour, ring_places, draw_rock, draw_bush,
+                          light_way, sun_at, sun_light, daylight, twilight, shadow_length)
 from display.Setup import EXPORT_DIR, SetupScreen
 from display.Language import start_language
 from display.LanguageMenu import LanguageMenu
@@ -132,12 +133,64 @@ def exemplar_text(agent: Bitzkey, kind: str, name: str) -> str:
 EXEMPLAR_WIDTH = 170  # each column of exemplars, in design pixels
 MENU_ROW, MENU_COLUMN = 20, 200  # an exemplar menu's rows and columns, in design pixels
 # The globe: its radius this share of the view's smaller side at no zoom, zooming in to GLOBE_ZOOM_MAX times; the map
-# drawn onto it from a picture about GLOBE_TEXTURE pixels across; and a stack's Bitzkeys each STACK_SPACING of the one
-# below's radius above it, so its face shows.
+# drawn onto it from a picture about GLOBE_TEXTURE pixels across.
 GLOBE_SHARE = 0.46
 GLOBE_ZOOM_MAX = 8.0
+GLOBE_HEARING_ZOOM = 3.0  # the globe zoomed in this far or more, calls are heard
+PROP_DETAIL = 12  # the globe's squares this many pixels across or more, what lies on them stands there
+# Sunlight (see sun_at): by night the land keeps NIGHT_LIGHT of its light on the globe, and on the map is veiled
+# NIGHT_DARK (of 255) in NIGHT_TINT, its blue; dawn and dusk warm it up to TWILIGHT_GLOW. Shadows fall SHADOW_ALPHA dark
+# in full day; a ridge stands RIDGE_TALL of a square high and a thicket THICKET_TALL. A fire lights the ground round it
+# by night, FIRE_GLOW squares out, FIRE_GLOW_STRENGTH at most, in FIRELIGHT.
+NIGHT_LIGHT, NIGHT_DARK, TWILIGHT_GLOW, SHADOW_ALPHA, RIDGE_TALL, THICKET_TALL = 0.3, 150, 46, 105, 0.6, 0.3
+NIGHT_TINT = (10, 16, 46)
+FIRE_GLOW, FIRE_GLOW_STRENGTH, FIRELIGHT = 2.5, 0.5, (255, 150, 60)
+
+
+def capsule(x0: float, y0: float, x1: float, y1: float, half: float) -> list[tuple[int, int]]:
+    """A shadow's outline: from a foot at (x0, y0) to (x1, y1), `half` wide each side, rounded at both ends."""
+    base = math.atan2(y1 - y0, x1 - x0) if (x1, y1) != (x0, y0) else 0.0
+    return [(round(x + half * math.cos(start + math.pi * step / 6)), round(y + half * math.sin(start + math.pi * step / 6)))
+            for x, y, start in ((x1, y1, base - math.pi / 2), (x0, y0, base + math.pi / 2)) for step in range(7)]
+
+
+def swept_square(mid_x: float, mid_y: float, half: float, way_x: float, way_y: float) -> list[tuple[int, int]]:
+    """A square block's shadow: the square, `half` each way from its middle, swept along (way_x, way_y)."""
+    points = sorted({(mid_x + sx * half + way_x * shift, mid_y + sy * half + way_y * shift)
+                     for shift in (0, 1) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))})
+    turn = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])  # noqa: E731
+    hull = []
+    for ordered in (points, points[::-1]):  # the lower and upper halves of its outline
+        start = len(hull)
+        for point in ordered:
+            while len(hull) >= start + 2 and turn(hull[-2], hull[-1], point) <= 0:
+                hull.pop()
+            hull.append(point)
+        hull.pop()
+    return [(round(x), round(y)) for x, y in hull]
+
+
+def glow(surface: pg.Surface, centre: tuple[float, float], radius: float, strength: float) -> None:
+    """Firelight laid over the ground round a fire, brightest at its middle."""
+    if strength <= 0.01 or radius <= 0:
+        return
+    side = max(2, round(2 * radius))
+    xs, ys = np.meshgrid(np.arange(side) + 0.5 - side / 2, np.arange(side) + 0.5 - side / 2, indexing="ij")
+    share = np.clip(1 - np.hypot(xs, ys) / (side / 2), 0, 1) ** 2 * strength
+    light = pg.Surface((side, side), pg.SRCALPHA)
+    pg.surfarray.pixels3d(light)[:, :, :] = FIRELIGHT
+    pg.surfarray.pixels_alpha(light)[:, :] = (share * 255).astype(np.uint8)
+    surface.blit(light, (round(centre[0] - side / 2), round(centre[1] - side / 2)))
+
+
+def dim(picture: pg.Surface, day: float) -> None:
+    """A picture dimmed and cooled toward night, as the daylight where it stands."""
+    if day >= 0.999:
+        return
+    keep = NIGHT_LIGHT + (1 - NIGHT_LIGHT) * day
+    blue = min(1.0, keep + (1 - keep) * 0.35)
+    picture.fill((round(255 * keep), round(255 * keep), round(255 * blue), 255), special_flags=pg.BLEND_RGBA_MULT)
 GLOBE_TEXTURE = 1600
-STACK_SPACING = 0.7
 # The level of detail: zoomed out all the way, only the largest Bitzkeys (size 7) are drawn, and each step in shows
 # the next size down, until from ALL_SIZES_AT of the way in (on the wheel's scale) every size shows. The one chosen,
 # those picked and those to export are drawn whatever their size.
@@ -405,6 +458,11 @@ class BitzkeyApp:
             self.elapsed = 0
             if self.simulation.ended:
                 self._finish()
+        self.sun_fraction = min(1.0, self.elapsed / 0.24)  # how far the sun has glided toward the next turn's place
+
+    def _sun(self):
+        """The sun now, the turn shown and as far toward the next as it has glided (kept while paused)."""
+        return sun_at(self.simulation.turn + getattr(self, "sun_fraction", 0.0), self.width, world.DAY_LENGTH, world.YEAR_LENGTH)
 
     def _end_note(self) -> str:
         cause = ("every animal has died" if self.simulation.end_reason == "extinct"
@@ -814,9 +872,10 @@ class BitzkeyApp:
             board, cell_width, cell_height = self._board_geometry()
             box = pg.Rect(min(start[0], end[0]), min(start[1], end[1]), abs(end[0] - start[0]) + 1,
                           abs(end[1] - start[1]) + 1)
-            inside = {agent.identifier for agent in self.simulation.living
-                      if box.collidepoint(board.left + (agent.x + 0.5) * cell_width,
-                                          board.top + (agent.y + 0.5) * cell_height)}
+            hits = getattr(self, "_map_hits", [])
+            inside = ({identifier for point, _, identifier in hits if box.collidepoint(point)} if hits else
+                      {agent.identifier for agent in self.simulation.living
+                       if box.collidepoint(board.left + (agent.x + 0.5) * cell_width, board.top + (agent.y + 0.5) * cell_height)})
             picked = (self.graph.selection | inside) if adding else inside
         self.graph.select(picked)  # the map and the graph share one selection
         self.selected_id = next(iter(picked)) if len(picked) == 1 else None  # one picked shows in the inspector
@@ -826,6 +885,18 @@ class BitzkeyApp:
     def _living_at(self, position: tuple[int, int]) -> int | None:
         """The living Bitzkey whose dot is nearest the pointer, if near enough to have been clicked."""
         board, cell_width, cell_height = self._board_geometry()
+        hits = getattr(self, "_map_hits", [])
+        if hits:  # as drawn, in rings: the one under the pointer, the last drawn on top, else the nearest
+            nearest, nearest_distance = None, max(UI(9), min(cell_width, cell_height) * 1.6)
+            for point, reach, identifier in reversed(hits):
+                distance = pg.Vector2(position).distance_to(point)
+                if distance <= reach:
+                    return identifier if board.collidepoint(position) else None
+                if distance < nearest_distance:
+                    nearest, nearest_distance = identifier, distance
+            if nearest is not None:
+                return nearest if board.collidepoint(position) else None
+            # none drawn near: one too small to draw at this zoom, by its square, as before
         nearest, nearest_distance = None, float("inf")
         for agent in self.simulation.living:
             point = (board.left + (agent.x + 0.5) * cell_width, board.top + (agent.y + 0.5) * cell_height)
@@ -1015,15 +1086,20 @@ class BitzkeyApp:
                 left = button.right + UI(6)
 
     def _draw_globe(self) -> None:
-        """The map wrapped round a sphere, turned and tipped, lit from the upper left, with each square's Bitzkeys
-        stacked on it, the largest at the bottom, each above the one below so its face shows, as the C++ version draws it."""
+        """The map wrapped round a sphere, turned and tipped, lit by the sun, with each square's Bitzkeys standing on it
+        in rings round its largest, and close up, its rocks or scrub and what lies there, each casting its shadow, as
+        the C++ version draws it."""
         view = self._map_view()[0]
         self.screen.set_clip(view)
         width, height = self.width, self.height
         per = max(2, min(12, GLOBE_TEXTURE // max(width, height)))  # the map flat, a few pixels a square, to wrap round it
-        texture = pg.Surface((width * per, height * per))
-        self._draw_ground(texture, texture.get_rect(), per, per, texture.get_rect())
         radius = min(view.width, view.height) * GLOBE_SHARE * self.globe_zoom
+        cell = math.pi * radius / height  # a square's height at the globe's face
+        things_stand = cell >= PROP_DETAIL  # close enough that what lies on a square stands on it
+        texture = pg.Surface((width * per, height * per))
+        self._draw_ground(texture, texture.get_rect(), per, per, texture.get_rect(), not things_stand, None)
+        sun = self._sun()
+        slopes = self._globe_slopes(per)
         size = 2 * math.ceil(radius) + 1
         look = self._globe_look
         if look is None or look["size"] != size or look["tilt"] != self.globe_tilt:
@@ -1036,54 +1112,278 @@ class BitzkeyApp:
             y1, z1 = ny * c + nz * sn, -ny * sn + nz * c  # tipped back upright
             look = self._globe_look = {
                 "size": size, "tilt": self.globe_tilt, "disc": disc, "longitude": np.arctan2(nx, z1),
-                "row": 0.5 - np.arcsin(np.clip(y1, -1, 1)) / math.pi,
-                "light": 0.35 + 0.65 * np.clip(-0.35 * nx + 0.45 * ny + 0.82 * nz, 0, 1)}
-        u = look["longitude"] / (2 * math.pi) + 0.5 + self.globe_yaw / (2 * math.pi)
+                "row": 0.5 - np.arcsin(np.clip(y1, -1, 1)) / math.pi, "facing": nz,
+                "lat_sin": np.clip(y1, -1, 1), "lat_cos": np.sqrt(np.clip(1 - y1 * y1, 0, 1))}
+        # Only the part of the disc in view is worked out: zoomed in, most of it lies outside.
+        cx, cy = view.centerx, view.centery
+        disc_left, disc_top = cx - size // 2, cy - size // 2
+        x0, x1 = max(0, view.left - disc_left), min(size, view.right - disc_left)
+        y0, y1 = max(0, view.top - disc_top), min(size, view.bottom - disc_top)
+        part = (slice(x0, max(x0 + 1, x1)), slice(y0, max(y0 + 1, y1)))
+        u = look["longitude"][part] / (2 * math.pi) + 0.5 + self.globe_yaw / (2 * math.pi)
         u -= np.floor(u)
         ground = pg.surfarray.array3d(texture)
         tx = np.minimum(texture.get_width() - 1, (u * texture.get_width()).astype(int))
-        ty = np.minimum(texture.get_height() - 1, (look["row"] * texture.get_height()).astype(int))
-        colours = (ground[tx, ty] * look["light"][:, :, None]).clip(0, 255).astype(np.uint8)
-        disc_surface = pg.Surface((size, size), pg.SRCALPHA)
-        pg.surfarray.pixels3d(disc_surface)[:, :, :] = colours
-        pg.surfarray.pixels_alpha(disc_surface)[:, :] = np.where(look["disc"], 255, 0).astype(np.uint8)
-        cx, cy = view.centerx, view.centery
-        self.screen.blit(disc_surface, (cx - size // 2, cy - size // 2))
+        ty = np.minimum(texture.get_height() - 1, (look["row"][part] * texture.get_height()).astype(int))
+        # Lit by the sun: how high it stands over each point, the land's slope there, and the shadows on it.
+        longitude = (u - 0.5) * 2 * math.pi
+        sin_long, cos_long, sin_lat, cos_lat = np.sin(longitude), np.cos(longitude), look["lat_sin"][part], look["lat_cos"][part]
+        sx, sy, sz = sun
+        rise = sx * cos_lat * sin_long + sy * sin_lat + sz * cos_lat * cos_long
+        day, warm = daylight(rise), twilight(rise)
+        relief = 1.0
+        if slopes is not None:
+            slope_x, slope_y, rough = slopes
+            east, north = sx * cos_long - sz * sin_long, -sx * sin_lat * sin_long + sy * cos_lat - sz * sin_lat * cos_long
+            facing_sun = np.clip(1 - 0.55 * (slope_x[tx, ty] * east - slope_y[tx, ty] * north), 0.55, 1.4)  # a slope rising away from the sun faces it
+            cast = self._ridge_shadows(sun)
+            relief = (1 + (facing_sun - 1) * day) * rough[tx, ty] * (1 - 0.34 * cast[np.minimum(width - 1, tx // per), np.minimum(height - 1, ty // per)])
+        lit = (NIGHT_LIGHT + (1 - NIGHT_LIGHT) * day * (0.6 + 0.4 * np.maximum(0, rise))) * (0.8 + 0.2 * look["facing"][part]) * relief
+        colours = ground[tx, ty] * lit[:, :, None]
+        colours *= (1 + np.stack((0.35 * warm, 0.08 * warm, -0.15 * warm), axis=-1))
+        colours += np.array(NIGHT_TINT)[None, None, :] * (1 - day)[:, :, None]
+        disc_surface = pg.Surface(colours.shape[:2], pg.SRCALPHA)
+        pg.surfarray.pixels3d(disc_surface)[:, :, :] = colours.clip(0, 255).astype(np.uint8)
+        pg.surfarray.pixels_alpha(disc_surface)[:, :] = np.where(look["disc"][part], 255, 0).astype(np.uint8)
+        if x1 > x0 and y1 > y0:
+            self.screen.blit(disc_surface, (disc_left + x0, disc_top + y0))
+        # What stands on the globe, drawn from its back to its front: each square's Bitzkeys in rings round its largest,
+        # and close up, its rocks or scrub and what lies on it, each upright on the ground, leaning out with the globe,
+        # lit by the sun and casting its shadow on the ground away from it.
+        c, sn = math.cos(self.globe_tilt), math.sin(self.globe_tilt)
+        yaw_cos, yaw_sin = math.cos(self.globe_yaw), math.sin(self.globe_yaw)
+
+        def seen(vx: float, vy: float, vz: float) -> tuple[float, float]:
+            """A way in the map's frame, on the screen: turned, then tipped."""
+            x, z = vx * yaw_cos - vz * yaw_sin, vx * yaw_sin + vz * yaw_cos
+            return x, -(vy * c - z * sn)
+
+        sun_screen = seen(*sun)
+
+        def spot(map_x: float, map_y: float) -> dict | None:
+            """A point of the map, in squares: where on the screen, how near the front, its up, its ground's ways and its light."""
+            latitude, longitude = (0.5 - map_y / height) * math.pi, (map_x / width - 0.5) * 2 * math.pi
+            sin_lat, cos_lat, sin_long, cos_long = math.sin(latitude), math.cos(latitude), math.sin(longitude), math.cos(longitude)
+            x, down = seen(cos_lat * sin_long, sin_lat, cos_lat * cos_long)
+            y = -down
+            depth = sin_lat * sn + (cos_lat * sin_long * yaw_sin + cos_lat * cos_long * yaw_cos) * c
+            if depth < 0.08:  # round the back, or too near the edge to see
+                return None
+            out = math.hypot(x, y)
+            up_x, up_y = x, -y - (1 - out)  # straight up where the ground faces the viewer
+            length = math.hypot(up_x, up_y)
+            light = tuple(float(value) for value in sun_light(sun, map_x, map_y, width, height))
+            return {"x": cx + x * radius, "y": cy - y * radius, "depth": depth, "up": (up_x / length, up_y / length),
+                    "east": seen(cos_long, 0, -sin_long), "north": seen(-sin_lat * sin_long, cos_lat, -sin_lat * cos_long), "light": light}
+
+        def stand(picture: pg.Surface, at: dict, foot: float, alpha: float = 1.0) -> None:
+            """A picture drawn centred on a cleared square, dimmed by night, stood with its foot `foot` below its centre."""
+            up_x, up_y = at["up"]
+            dim(picture, float(daylight(at["light"][0])))
+            turned = pg.transform.rotozoom(picture, -math.degrees(math.atan2(up_x, -up_y)), 1)
+            if alpha < 1:
+                turned.fill((255, 255, 255, round(255 * max(0.0, alpha))), special_flags=pg.BLEND_RGBA_MULT)
+            self.screen.blit(turned, turned.get_rect(center=(round(at["x"] + up_x * foot), round(at["y"] + up_y * foot))))
+
+        def lit_way(at: dict) -> int:
+            """The sun's way on a picture stood there."""
+            turn_by = -math.atan2(at["up"][0], -at["up"][1])
+            cs, ss = math.cos(turn_by), math.sin(turn_by)
+            return light_way(sun_screen[0] * cs - sun_screen[1] * ss, sun_screen[0] * ss + sun_screen[1] * cs)
+
+        def blank(side: int) -> pg.Surface:
+            return pg.Surface((max(1, side), max(1, side)), pg.SRCALPHA)
+
+        shadows = []
+
+        def cast_shadow(at: dict, tall: float, wide: float) -> None:
+            """Its shadow on the ground: `tall` and `wide`, from its foot away from the sun."""
+            rise_here, east, north = at["light"]
+            length, flat = shadow_length(rise_here, east, north) * tall, math.hypot(east, north)
+            if length <= 0.5 or flat <= 0:
+                return
+            away_east, away_north = -east / flat, -north / flat
+            way_x = (away_east * at["east"][0] + away_north * at["north"][0]) * length
+            way_y = (away_east * at["east"][1] + away_north * at["north"][1]) * length
+            shadows.append((capsule(at["x"], at["y"], at["x"] + way_x, at["y"] + way_y, wide / 2), round(SHADOW_ALPHA * float(daylight(rise_here)))))
+
         squares: dict[tuple[int, int], list] = {}
         for agent in self.simulation.agents:
             if self._corpse_opacity(agent) > 0:
                 squares.setdefault((agent.x, agent.y), []).append(agent)
-        c, sn = math.cos(self.globe_tilt), math.sin(self.globe_tilt)
-        stacks = []
-        for (x, y), members in squares.items():
-            latitude = (0.5 - (y + 0.5) / height) * math.pi
-            longitude = ((x + 0.5) / width - 0.5) * 2 * math.pi - self.globe_yaw
-            x1, y1, z1 = math.cos(latitude) * math.sin(longitude), math.sin(latitude), math.cos(latitude) * math.cos(longitude)
-            up, depth = y1 * c - z1 * sn, y1 * sn + z1 * c
-            if depth >= 0.08:  # not round the back, nor too near the edge to see
-                stacks.append((depth, cx + x1 * radius, cy - up * radius, members))
-        stacks.sort(key=lambda stack: stack[0])
+        standing = []  # (depth, kind: 0 a rock or bush, 1 what lies there, 2 Bitzkeys, x, y, spot)
+        for (x, y) in squares:
+            at = spot(x + 0.5, y + 0.5)
+            if at is not None:
+                standing.append((at["depth"], 2, x, y, at))
+        near = lambda at: at is not None and view.inflate(8 * cell, 8 * cell).collidepoint(at["x"], at["y"])  # noqa: E731
+        if cell >= TEXTURE_FROM:
+            for (x, y) in self.simulation.relief:
+                at = spot(x + 0.5, y + 0.5)
+                if near(at):
+                    standing.append((at["depth"], 0, x, y, at))
+        fires = []
+        for (x, y), (until, _) in self.simulation.fires.items():
+            if until > self.simulation.turn:
+                at = spot(x + 0.5, y + 0.5)
+                if near(at):
+                    fires.append(at)
+        if things_stand:
+            for (x, y) in self._things_lying():
+                at = spot(x + 0.5, y + 0.5)
+                if near(at):
+                    standing.append((at["depth"], 1, x, y, at))
+        standing.sort(key=lambda thing: (thing[0], thing[1]))
         self._globe_hits = []
-        smallest, largest = map_dot_radii(math.pi * radius / height)
+        smallest, largest = map_dot_radii(cell)
         least, drawn, hidden = smallest_shown(self.globe_zoom, 0.5, GLOBE_ZOOM_MAX), 0, 0
-        for depth, sx, sy, members in stacks:
+        heard = []  # this turn's calls, near enough to hear, once
+        hearing = self.globe_zoom >= GLOBE_HEARING_ZOOM and self.simulation.turn != self.calls_heard_turn
+        nearness = (self.globe_zoom - GLOBE_HEARING_ZOOM) / (GLOBE_ZOOM_MAX - GLOBE_HEARING_ZOOM)
+        placed: dict[tuple[int, int], list] = {}  # each square's Bitzkeys in their rings, laid on the ground, those further back first
+        for depth, kind, x, y, at in standing:
             shrink = 0.55 + 0.45 * depth  # foreshortened toward the edge
-            lift = 0
-            shown = [agent for agent in members if self._shown(agent, least)]
-            drawn += len(shown)
-            hidden += sum(1 for agent in members if not self._shown(agent, least) and self._too_small(agent))
-            for agent in sorted(shown, key=lambda agent: -int(agent.body["size"])):
-                dot = max(2, round(dot_radius(int(agent.body["size"]), largest, smallest) * shrink))
-                point = (round(sx), round(sy - lift))
-                draw_bitzkey(self.screen, agent.dna, point, dot, alive=agent.alive, opacity=self._corpse_opacity(agent))
+            if kind == 0:
+                side = max(3.0, cell * 0.8 * shrink)
+                cast_shadow(at, side * (0.8 if self.simulation.relief.get((x, y)) == 1 else 0.6), side * 0.8)
+                continue
+            if kind == 1:
+                square = cell * shrink
+                if (x, y) in self.simulation.shelters:
+                    cast_shadow(at, square * 0.7, square * 0.8)
+                elif (x, y) in self.simulation.sites:
+                    cast_shadow(at, square * 0.3, square * 0.7)
+                elif (x, y) in self.simulation.meat_piles or (x, y) in self.simulation.fruit_piles:
+                    cast_shadow(at, square * 0.2, square * 0.5)
+                continue
+            members = [agent for agent in squares[(x, y)] if self._shown(agent, least)]
+            drawn += len(members)
+            hidden += sum(1 for agent in squares[(x, y)] if not self._shown(agent, least) and self._too_small(agent))
+            if not members:
+                continue
+            members.sort(key=lambda agent: -int(agent.body["size"]))
+            reaches = [max(2, round(dot_radius(int(agent.body["size"]), largest, smallest) * shrink)) + RING_WIDTH for agent in members]
+            places = ring_places(reaches)
+            up_x, up_y = at["up"]
+            across_x, across_y = -up_y, up_x
+            here = placed[(x, y)] = []
+            for index in sorted(range(len(members)), key=lambda index: places[index][1]):
+                dx, dy = places[index]
+                base = dict(at, x=at["x"] + across_x * dx - up_x * dy * depth, y=at["y"] + across_y * dx - up_y * dy * depth)
+                here.append((members[index], base, reaches[index]))
+                cast_shadow(base, reaches[index] * 2.0 * self._corpse_opacity(members[index]), reaches[index] * 1.7)
+        if shadows:  # all the shadows at once, so where they cross the ground is no darker
+            mask = pg.Surface(self.screen.get_size(), pg.SRCALPHA)
+            for corners, alpha in shadows:
+                pg.draw.polygon(mask, (0, 0, 0, alpha), corners)
+            self.screen.blit(mask, (0, 0))
+        for agent in self.simulation.agents:  # the way each came this turn, faint, beneath them all
+            if not agent.trail or not self._shown(agent, least):
+                continue
+            dot = self._dot_radius(agent, largest, smallest)
+            for x, y in agent.trail:
+                at = spot(x + 0.5, y + 0.5)
+                if (x, y) == (agent.x, agent.y) or at is None:
+                    continue
+                side = 2 * (dot + RING_WIDTH) + 8
+                picture = blank(side)
+                draw_bitzkey(picture, agent.dna, (side // 2, side // 2), max(2, round(dot * (0.55 + 0.45 * at["depth"]))), alive=agent.alive, light=lit_way(at))
+                stand(picture, at, dot + RING_WIDTH, TRAIL_OPACITY)
+        halos = []
+        for depth, kind, x, y, at in standing:
+            shrink = 0.55 + 0.45 * depth
+            if kind == 0:
+                side = max(3, round(cell * 0.8 * shrink))
+                picture = blank(side + 4)
+                (draw_rock if self.simulation.relief.get((x, y)) == 1 else draw_bush)(picture, (side + 4) // 2, (side + 4) // 2, side, x * 7 + y * 13)
+                stand(picture, at, side / 2)
+                continue
+            if kind == 1:
+                square = max(2, round(cell * shrink))
+                picture = blank(2 * square)
+                self._draw_things(picture, x, y, (square, square), square)
+                stand(picture, at, square / 2)
+                continue
+            for agent, base, reach in placed.get((x, y), ()):
+                dot = reach - RING_WIDTH
+                side = 2 * (3 * dot + RING_WIDTH) + 8
+                picture = blank(side)
+                self._draw_bitzkey(agent, (side // 2, side // 2), dot, 1.0, picture, lit_way(base))
+                stand(picture, base, reach, self._corpse_opacity(agent))
+                up_x, up_y = base["up"]
+                point = (round(base["x"] + up_x * reach), round(base["y"] + up_y * reach))
+                halos.append((agent, point, dot))
                 if agent.alive:
-                    self._globe_hits.append((point, dot + RING_WIDTH, agent.identifier))  # drawn last, on top
-                if agent.identifier == self.selected_id:
-                    draw_reticle(self.screen, point, round((dot + RING_WIDTH + UI(3)) * reticle_pulse()))
-                lift += max(2, round((dot + RING_WIDTH) * STACK_SPACING))  # the next above, its face clear
+                    self._globe_hits.append((point, reach, agent.identifier))  # drawn last, on top
+                if hearing and view.collidepoint(point):
+                    self._heard(agent, point, view, nearness, heard)
+        for at in fires:  # fires glow round them, by night
+            glow(self.screen, (at["x"], at["y"]), max(6.0, FIRE_GLOW * cell), FIRE_GLOW_STRENGTH * (1 - float(daylight(at["light"][0]))))
+        for agent, point, dot in halos:
+            self._draw_halos(agent, point, dot)
         if not drawn and hidden:
             self._say_too_far(view)
         self.screen.set_clip(None)
+        if hearing:
+            self.calls_heard_turn = self.simulation.turn
+            Sound.calls_heard(heard)
+
+    def _globe_slopes(self, per: int):
+        """The land's slope at each pixel of the globe's ground picture, indexed [x, y], rising east and rising south,
+        ridges high and thickets a little raised, and scrub's roughness; worked out again only as the picture or terrain
+        changes. None with no terrain."""
+        relief = self.simulation.relief
+        key = (self.width, self.height, per, len(relief))
+        if getattr(self, "_globe_slopes_for", None) == key:
+            return self._globe_slopes_kept
+        self._globe_slopes_for, self._globe_slopes_kept = key, None
+        if not relief:
+            return None
+        rise = np.zeros((self.width, self.height))
+        for (x, y), kind in relief.items():
+            rise[x, y] = 1.0 if kind == 1 else 0.3
+        w, h = self.width * per, self.height * per
+        sx = (np.arange(w) + 0.5) / per - 0.5
+        sy = (np.arange(h) + 0.5) / per - 0.5
+
+        def lie(ox: float, oy: float) -> np.ndarray:  # the height at each pixel moved by (ox, oy) pixels, smoothly between squares
+            fx_all, fy_all = sx + ox / per, sy + oy / per
+            ix, iy = np.floor(fx_all).astype(int), np.floor(fy_all).astype(int)
+            fx, fy = (fx_all - ix)[:, None], (fy_all - iy)[None, :]
+            x0, x1 = ix % self.width, (ix + 1) % self.width
+            y0, y1 = np.clip(iy, 0, self.height - 1), np.clip(iy + 1, 0, self.height - 1)
+            return ((rise[np.ix_(x0, y0)] * (1 - fx) + rise[np.ix_(x1, y0)] * fx) * (1 - fy) +
+                    (rise[np.ix_(x0, y1)] * (1 - fx) + rise[np.ix_(x1, y1)] * fx) * fy)
+
+        slope_x, slope_y = (lie(1, 0) - lie(-1, 0)) * per / 2, (lie(0, 1) - lie(0, -1)) * per / 2
+        scrub = rise[np.minimum(self.width - 1, np.arange(w) // per)][:, np.minimum(self.height - 1, np.arange(h) // per)] == 0.3
+        tx, ty = np.meshgrid(np.arange(w, dtype=np.uint64), np.arange(h, dtype=np.uint64), indexing="ij")
+        noise = ((tx * np.uint64(73856093)) ^ (ty * np.uint64(19349663))) & np.uint64(0xFFFFFFFF)
+        rough = np.where(scrub, 0.8 + 0.2 * ((noise >> np.uint64(7)) % np.uint64(97)).astype(float) / 96, 1.0)
+        self._globe_slopes_kept = (slope_x, slope_y, rough)
+        return self._globe_slopes_kept
+
+    def _ridge_shadows(self, sun) -> np.ndarray:
+        """The shadows ridges cast now, square by square [x, y], away from the sun, longer as it is lower."""
+        cast = np.zeros((self.width, self.height))
+        for (x, y), kind in self.simulation.relief.items():
+            if kind != 1:
+                continue
+            rise, east, north = (float(value) for value in sun_light(sun, x + 0.5, y + 0.5, self.width, self.height))
+            length, flat = shadow_length(rise, east, north) * RIDGE_TALL, math.hypot(east, north)
+            if length <= 0 or flat <= 0:
+                continue
+            way_x, way_y, strength = -east / flat, north / flat, float(daylight(rise))
+            along = 0.5
+            while along <= length + 0.5:
+                sx, sy = math.floor(x + 0.5 + way_x * along), math.floor(y + 0.5 + way_y * along)
+                if not 0 <= sy < self.height:
+                    break
+                wx = sx % self.width
+                if self.simulation.relief.get((wx, sy)) != 1:
+                    cast[wx, sy] = max(cast[wx, sy], strength * (1 - 0.4 * along / (length + 0.5)))
+                along += 0.5
+        return cast
 
     def _shown(self, agent: Bitzkey, least: int) -> bool:
         """Whether a Bitzkey is drawn, `least` the smallest size the zoom shows: only while its species and terrain
@@ -1194,8 +1494,10 @@ class BitzkeyApp:
         label = self.font.render(status, True, status_color)
         self.screen.blit(label, (menu_left - label.get_width() - UI(20), UI(20)))
 
-    def _draw_ground(self, surface: pg.Surface, board: pg.Rect, cell_width: float, cell_height: float, view: pg.Rect) -> None:
-        """The ground: each row in its temperature's colour, the sea, their textures, the grass and the night."""
+    def _draw_ground(self, surface: pg.Surface, board: pg.Rect, cell_width: float, cell_height: float, view: pg.Rect,
+                     things: bool = True, sun=None) -> None:
+        """The ground: each row in its temperature's colour, the sea, their textures, the grass and the night; `things`
+        draws what lies on squares, and with a sun, ridges' slopes are lit and shaded by it (the globe lights its own)."""
         reach = view.inflate(2 * cell_width + UI(20), 2 * cell_height + UI(20))  # what may show, near enough
         for y in range(self.height):  # each row in its temperature's colour
             top, bottom = round(board.top + y * cell_height), round(board.top + (y + 1) * cell_height)
@@ -1236,43 +1538,41 @@ class BitzkeyApp:
             else:
                 pg.draw.circle(surface, SEA_GRASS if self.simulation.sea(x, y) else GRASS, point,
                                max(1, round(min(cell_width, cell_height) * 0.18)))
-        if self.simulation.relief:  # terrain: ridges grey-brown, thickets dark green
-            shades = {1: pg.Surface((max(1, math.ceil(cell_width)), max(1, math.ceil(cell_height))), pg.SRCALPHA),
-                      2: pg.Surface((max(1, math.ceil(cell_width)), max(1, math.ceil(cell_height))), pg.SRCALPHA)}
-            shades[1].fill((122, 104, 84, 170))
-            shades[2].fill((34, 82, 40, 180))
-            for (x, y), kind in self.simulation.relief.items():
+        if self.simulation.relief:  # terrain: thickets dark green; ridges grey-brown, their slopes lit by the sun
+            relief = self.simulation.relief
+            w, h = max(1, math.ceil(cell_width)), max(1, math.ceil(cell_height))
+
+            def veil(size: tuple[int, int], colour: tuple[int, int, int, int]) -> pg.Surface:
+                cover = pg.Surface((max(1, size[0]), max(1, size[1])), pg.SRCALPHA)
+                cover.fill(colour)
+                return cover
+
+            ridge = lambda x, y: relief.get((x, y)) == 1  # noqa: E731
+            edge = max(1, min(w, h) // 5)
+            shades = {1: veil((w, h), (112, 104, 98, 205)), 2: veil((w, h), (34, 82, 40, 180))}
+            for (x, y), kind in relief.items():
                 left, top = round(board.left + x * cell_width), round(board.top + y * cell_height)
-                if reach.collidepoint((left, top)):
-                    surface.blit(shades[kind], (left, top))
-        half = max(2, round(min(cell_width, cell_height) * 0.25))
-        pile_font = UI.font("segoeui", 11)
-        for x, y in {*self.simulation.meat_piles, *self.simulation.fruit_piles, *self.simulation.stone_piles, *self.simulation.bone_piles, *self.simulation.wood_piles,
-                     *(cell for piles in self.simulation.gear_piles.values() for cell in piles),
-                     *(cell for cell, (until, _) in self.simulation.fires.items() if until > self.simulation.turn),
-                     *self.simulation.shelters, *self.simulation.sites}:  # meat to the left of a square, fruit to the right
+                if not reach.collidepoint((left, top)):
+                    continue
+                surface.blit(shades[kind], (left, top))
+                if kind != 1 or sun is None:
+                    continue
+                rise, east, north = sun_light(sun, x + 0.5, y + 0.5, self.width, self.height)
+                day = float(daylight(rise))
+                if day <= 0.02:
+                    continue
+                for dx, dy in ((0, -1), (-1, 0), (0, 1), (1, 0)):  # each open side: lit as it faces the sun, shaded as it faces away
+                    if ridge(x + dx, y + dy):
+                        continue
+                    facing = dx * east - dy * north
+                    colour = (238, 230, 212, round(min(1, facing) * 150 * day)) if facing > 0 else (30, 24, 20, round(min(1, -facing) * 170 * day))
+                    size = (w, edge) if dy else (edge, h)
+                    place = (left, top if dy < 0 else top + h - edge) if dy else (left if dx < 0 else left + w - edge, top)
+                    surface.blit(veil(size, colour), place)
+        for x, y in self._things_lying() if things else ():  # what lies on each square
             point = (round(board.left + (x + 0.5) * cell_width), round(board.top + (y + 0.5) * cell_height))
-            if not reach.collidepoint(point):
-                continue
-            meat, fruit = self.simulation.meat_piles.get((x, y), 0), self.simulation.fruit_piles.get((x, y), 0)
-            if meat:
-                draw_pile(surface, True, meat, point[0] - half if fruit else point[0], point[1], half, pile_font)
-            if fruit:
-                draw_pile(surface, False, fruit, point[0] + half if meat else point[0], point[1], half, pile_font)
-            size = max(2, half // 2)  # stone, bone and wood, small marks along the foot of the square
-            for index, (piles, colour) in enumerate(((self.simulation.stone_piles, (136, 138, 142)), (self.simulation.bone_piles, (236, 226, 205)), (self.simulation.wood_piles, (122, 80, 44)))):
-                if (x, y) in piles:
-                    pg.draw.rect(surface, colour, (point[0] + (index - 1) * (size + half // 2) - size // 2, point[1] + half, size, size))
-            if any((x, y) in piles for piles in self.simulation.gear_piles.values()):
-                pg.draw.rect(surface, (96, 130, 160), (point[0] - half // 2, point[1] - half, half, max(2, half // 2)))
-            if (x, y) in self.simulation.shelters or (x, y) in self.simulation.sites:
-                pg.draw.rect(surface, (150, 110, 70), (point[0] - half * 8 // 5, point[1] - half * 8 // 5, half * 16 // 5, half * 16 // 5), 2 if (x, y) in self.simulation.shelters else 1)
-            if self.simulation.fires.get((x, y), (0,))[0] > self.simulation.turn:
-                pg.draw.circle(surface, (255, 120, 20), point, max(2, half * 7 // 10))
-        night = pg.Surface((max(1, round(self.simulation.width // 2 * cell_width)), max(1, round(board.height))), pg.SRCALPHA)
-        night.fill(NIGHT)  # the night, a shadow over half the map's columns, wrapping round east to west
-        for start in (self.simulation.night_start(), self.simulation.night_start() - self.simulation.width):
-            surface.blit(night, (round(board.left + start * cell_width), board.top))
+            if reach.collidepoint(point):
+                self._draw_things(surface, x, y, point, min(cell_width, cell_height))
         small, last_zone = UI.font("segoeui", 11), -1  # each climate band named where it starts, to read without colour
         for y in range(self.height):
             zone = min(len(HOMES) - 1, max(0, round(self.simulation.temperature(y))))
@@ -1282,6 +1582,34 @@ class BitzkeyApp:
             top, left = max(round(board.top + y * cell_height), view.top) + UI(2), max(board.left, view.left) + UI(4)
             surface.blit(small.render(HOMES[zone], True, (0, 0, 0)), (left + 1, top + 1))
             surface.blit(small.render(HOMES[zone], True, (240, 244, 236)), (left, top))
+
+    def _things_lying(self) -> set[tuple[int, int]]:
+        """Every square something lies on: a pile, gear, a fire burning, a shelter or a site."""
+        return {*self.simulation.meat_piles, *self.simulation.fruit_piles, *self.simulation.stone_piles, *self.simulation.bone_piles, *self.simulation.wood_piles,
+                *(cell for piles in self.simulation.gear_piles.values() for cell in piles),
+                *(cell for cell, (until, _) in self.simulation.fires.items() if until > self.simulation.turn),
+                *self.simulation.shelters, *self.simulation.sites}
+
+    def _draw_things(self, surface: pg.Surface, x: int, y: int, point: tuple[int, int], cell: float) -> None:
+        """What lies on a square, drawn centred on `point` in a square `cell` across: meat to the left, fruit to the
+        right, stone, bone and wood along its foot, gear, a shelter or a site, and a fire."""
+        half = max(2, round(cell * 0.25))
+        pile_font = UI.font("segoeui", 11)
+        meat, fruit = self.simulation.meat_piles.get((x, y), 0), self.simulation.fruit_piles.get((x, y), 0)
+        if meat:
+            draw_pile(surface, True, meat, point[0] - half if fruit else point[0], point[1], half, pile_font)
+        if fruit:
+            draw_pile(surface, False, fruit, point[0] + half if meat else point[0], point[1], half, pile_font)
+        size = max(2, half // 2)  # stone, bone and wood, small marks along the foot of the square
+        for index, (piles, colour) in enumerate(((self.simulation.stone_piles, (136, 138, 142)), (self.simulation.bone_piles, (236, 226, 205)), (self.simulation.wood_piles, (122, 80, 44)))):
+            if (x, y) in piles:
+                pg.draw.rect(surface, colour, (point[0] + (index - 1) * (size + half // 2) - size // 2, point[1] + half, size, size))
+        if any((x, y) in piles for piles in self.simulation.gear_piles.values()):
+            pg.draw.rect(surface, (96, 130, 160), (point[0] - half // 2, point[1] - half, half, max(2, half // 2)))
+        if (x, y) in self.simulation.shelters or (x, y) in self.simulation.sites:
+            pg.draw.rect(surface, (150, 110, 70), (point[0] - half * 8 // 5, point[1] - half * 8 // 5, half * 16 // 5, half * 16 // 5), 2 if (x, y) in self.simulation.shelters else 1)
+        if self.simulation.fires.get((x, y), (0,))[0] > self.simulation.turn:
+            pg.draw.circle(surface, (255, 120, 20), point, max(2, half * 7 // 10))
 
     def _draw_world(self) -> None:
         if self.blind:  # neither map nor globe drawn, to spare the time it takes
@@ -1296,10 +1624,78 @@ class BitzkeyApp:
         view = self._map_view()[0].inflate(2, 2)
         self.screen.set_clip(view)  # zoomed in, only part of the map shows
         reach = view.inflate(2 * cell_width + UI(20), 2 * cell_height + UI(20))  # what may show, near enough
-        self._draw_ground(self.screen, board, cell_width, cell_height, view)
-        smallest, largest = map_dot_radii(min(cell_width, cell_height))  # zoomed with the map
+        sun = self._sun()
+        self._draw_ground(self.screen, board, cell_width, cell_height, view, True, sun)
+        width, height, cell = self.width, self.height, min(cell_width, cell_height)
+        x0, x1 = max(0, int((view.left - board.left) // cell_width) - 1), min(width, int((view.right - board.left) // cell_width) + 2)
+        y0, y1 = max(0, int((view.top - board.top) // cell_height) - 1), min(height, int((view.bottom - board.top) // cell_height) + 2)
+        smallest, largest = map_dot_radii(cell)  # zoomed with the map
         least = smallest_shown(self.map_zoom, 1.0, MAP_ZOOM_MAX)
         shown = lambda agent: self._shown(agent, least)  # noqa: E731
+        light_at = lambda x, y: sun_light(sun, x, y, width, height)  # noqa: E731
+        lit_way = lambda light: light_way(light[1], -light[2])  # noqa: E731  the sun's way on the screen
+        drawn = hidden = 0
+        heard = []  # this turn's calls, from those drawn, once
+        hearing = self.map_zoom >= CALL_HEARING_ZOOM and self.simulation.turn != self.calls_heard_turn
+        nearness = (self.map_zoom - CALL_HEARING_ZOOM) / (MAP_ZOOM_MAX - CALL_HEARING_ZOOM)
+        squares: dict[tuple[int, int], list] = {}  # those to draw, by square
+        for agent in self.simulation.agents:
+            point = (round(board.left + (agent.x + 0.5) * cell_width), round(board.top + (agent.y + 0.5) * cell_height))
+            if not reach.collidepoint(point):
+                continue
+            if not shown(agent):  # too small to see from this far out, or a plant hidden
+                hidden += self._too_small(agent)
+                continue
+            drawn += 1
+            if hearing and view.collidepoint(point):
+                self._heard(agent, point, view, nearness, heard)
+            squares.setdefault((agent.x, agent.y), []).append(agent)
+        placed = []  # each square's in rings round its largest, so none hides another
+        for (x, y), members in squares.items():
+            members.sort(key=lambda agent: -int(agent.body["size"]))
+            reaches = [self._dot_radius(agent, largest, smallest) + RING_WIDTH for agent in members]
+            centre = (board.left + (x + 0.5) * cell_width, board.top + (y + 0.5) * cell_height)
+            light = light_at(x + 0.5, y + 0.5)
+            for agent, reach_of, (dx, dy) in zip(members, reaches, ring_places(reaches)):
+                placed.append((agent, (round(centre[0] + dx), round(centre[1] + dy)), reach_of, light))
+        # Shadows, all drawn at once so where they cross the ground is no darker: away from the sun, as long as it is low.
+        mask = pg.Surface(self.screen.get_size(), pg.SRCALPHA)
+        any_shadow = False
+
+        def away(light, tall: float):
+            rise, east, north = light
+            length, flat = shadow_length(rise, east, north) * tall, math.hypot(east, north)
+            return (-east / flat * length, north / flat * length) if length > 0.5 and flat > 0 else None
+
+        def block(x: int, y: int, share: float, tall: float) -> None:
+            nonlocal any_shadow
+            light = light_at(x + 0.5, y + 0.5)
+            way = away(light, tall)
+            if way:
+                pg.draw.polygon(mask, (0, 0, 0, round(SHADOW_ALPHA * float(daylight(light[0])))),
+                                swept_square(board.left + (x + 0.5) * cell_width, board.top + (y + 0.5) * cell_height, cell * share / 2, *way))
+                any_shadow = True
+
+        for (x, y), kind in self.simulation.relief.items():
+            if x0 <= x < x1 and y0 <= y < y1:
+                block(x, y, 1.0, (RIDGE_TALL if kind == 1 else THICKET_TALL) * cell)
+        for x, y in self._things_lying():
+            if not (x0 <= x < x1 and y0 <= y < y1):
+                continue
+            if (x, y) in self.simulation.shelters:
+                block(x, y, 0.8, 0.7 * cell)
+            elif (x, y) in self.simulation.sites:
+                block(x, y, 0.7, 0.3 * cell)
+            elif (x, y) in self.simulation.meat_piles or (x, y) in self.simulation.fruit_piles:
+                block(x, y, 0.5, 0.2 * cell)
+        for agent, point, reach_of, light in placed:
+            way = away(light, reach_of * 2.0 * self._corpse_opacity(agent))
+            if way:
+                pg.draw.polygon(mask, (0, 0, 0, round(SHADOW_ALPHA * float(daylight(light[0])))),
+                                capsule(point[0], point[1], point[0] + way[0], point[1] + way[1], reach_of * 0.85))
+                any_shadow = True
+        if any_shadow:
+            self.screen.blit(mask, (0, 0))
         for agent in self.simulation.agents:  # the way each came this turn, faint, beneath them all
             if not shown(agent):
                 continue
@@ -1308,39 +1704,35 @@ class BitzkeyApp:
                 if (x, y) == (agent.x, agent.y) or not reach.collidepoint(point):
                     continue
                 draw_bitzkey(self.screen, agent.dna, point, self._dot_radius(agent, largest, smallest), alive=agent.alive,
-                             opacity=TRAIL_OPACITY)
-        drawn = hidden = 0
-        heard = []  # this turn's calls, from those drawn, once
-        hearing = self.map_zoom >= CALL_HEARING_ZOOM and self.simulation.turn != self.calls_heard_turn
-        nearness = (self.map_zoom - CALL_HEARING_ZOOM) / (MAP_ZOOM_MAX - CALL_HEARING_ZOOM)
-        for agent in self.simulation.agents:
-            point = (round(board.left + (agent.x + 0.5) * cell_width),
-                     round(board.top + (agent.y + 0.5) * cell_height))
-            if not reach.collidepoint(point):
-                continue
-            if not shown(agent):  # too small to see from this far out, or a plant hidden
-                hidden += self._too_small(agent)
-                continue
-            drawn += 1
-            if (hearing and agent.alive and agent.call != world.SILENT and agent.call_turn == self.simulation.turn
-                    and view.collidepoint(point)):
-                loudness = CALL_VOLUME * (0.3 + 0.7 * nearness) * (0.25 + 0.75 * agent.physique("size"))
-                sounds = [agent.call]  # its sounds in order: its first word, its second, its message's units
-                if agent.call >= world.FIRST_CALL:
-                    sounds += [world.FIRST_CALL + sound for sound in agent.sounds if sound >= 0]
-                    if agent.call2 >= world.FIRST_CALL:
-                        sounds += [agent.call2, *(world.FIRST_CALL + sound for sound in agent.sounds2 if sound >= 0)]
-                    if agent.units_turn == agent.call_turn:
-                        for unit in agent.units[:agent.unit_count]:
-                            if unit[1] >= world.FIRST_CALL:
-                                sounds += [unit[1], *(world.FIRST_CALL + sound for sound in unit[2:4] if sound >= 0)]
-                heard.append((tuple(sounds), loudness, (point[0] - view.centerx) / (view.width / 2)))
-            radius = self._dot_radius(agent, largest, smallest)
-            self._draw_bitzkey(agent, point, radius, self._corpse_opacity(agent))
-            if agent.identifier == self.selected_id or (agent.alive and agent.identifier in self.graph.selection):
-                draw_reticle(self.screen, point, round((radius + RING_WIDTH + UI(3)) * reticle_pulse()))
-            if agent.identifier in self.export_list:
-                pg.draw.circle(self.screen, EXPORTING, point, radius + RING_WIDTH + UI(6), max(1, UI(1)))
+                             opacity=TRAIL_OPACITY, light=lit_way(light_at(x + 0.5, y + 0.5)))
+        self._map_hits = []
+        for agent, point, reach_of, light in placed:
+            self._draw_bitzkey(agent, point, reach_of - RING_WIDTH, self._corpse_opacity(agent), light=lit_way(light))
+            if agent.alive:
+                self._map_hits.append((point, reach_of, agent.identifier))
+        # The light over it all: full by day, a dim blue by night, warm at dawn and dusk; finer where squares are large.
+        split = max(1, min(6, int(cell // 8)))
+        if x1 > x0 and y1 > y0:
+            gx = x0 + (np.arange((x1 - x0) * split) + 0.5) / split
+            gy = y0 + (np.arange((y1 - y0) * split) + 0.5) / split
+            mx, my = np.meshgrid(gx, gy, indexing="ij")
+            rise = sun_light(sun, mx, my, width, height)[0]
+            day, warm = daylight(rise), twilight(rise)
+            night_alpha, warm_alpha = NIGHT_DARK * (1 - day), TWILIGHT_GLOW * warm
+            alpha = night_alpha + warm_alpha * (1 - night_alpha / 255)
+            share = np.where(alpha > 0, warm_alpha / np.maximum(alpha, 1e-6), 0)[:, :, None]
+            colour = np.array(NIGHT_TINT) * (1 - share) + np.array((255, 128, 48)) * share
+            veil = pg.Surface(mx.shape, pg.SRCALPHA)
+            pg.surfarray.pixels3d(veil)[:, :, :] = colour.astype(np.uint8)
+            pg.surfarray.pixels_alpha(veil)[:, :] = np.clip(alpha, 0, 255).astype(np.uint8)
+            size = (max(1, round((x1 - x0) * cell_width)), max(1, round((y1 - y0) * cell_height)))
+            self.screen.blit(pg.transform.scale(veil, size), (round(board.left + x0 * cell_width), round(board.top + y0 * cell_height)))
+        for (x, y), (until, _) in self.simulation.fires.items():  # fires glow round them, by night
+            if until > self.simulation.turn and x0 <= x < x1 and y0 <= y < y1:
+                night = 1 - float(daylight(light_at(x + 0.5, y + 0.5)[0]))
+                glow(self.screen, (board.left + (x + 0.5) * cell_width, board.top + (y + 0.5) * cell_height), max(6.0, FIRE_GLOW * cell), FIRE_GLOW_STRENGTH * night)
+        for agent, point, reach_of, _ in placed:
+            self._draw_halos(agent, point, reach_of - RING_WIDTH)
         if self._marquee_from:  # the marquee being drawn
             start, mouse = self._marquee_from[0], pg.mouse.get_pos()
             if max(abs(mouse[0] - start[0]), abs(mouse[1] - start[1])) >= UI(DRAG_THRESHOLD):
@@ -1501,21 +1893,46 @@ class BitzkeyApp:
     def _dot_radius(agent: Bitzkey, largest: int = DOT_RADIUS_RANGE[1], smallest: int = DOT_RADIUS_RANGE[0]) -> int:
         return dot_radius(int(agent.body["size"]), largest, smallest)
 
-    def _draw_bitzkey(self, agent: Bitzkey, point: tuple[int, int], radius: int, opacity: float = 1.0) -> None:
-        draw_bitzkey(self.screen, agent.dna, point, radius, alive=agent.alive, opacity=opacity)
+    def _draw_bitzkey(self, agent: Bitzkey, point: tuple[int, int], radius: int, opacity: float = 1.0, surface: pg.Surface | None = None,
+                      light: int = -1) -> None:
+        surface = self.screen if surface is None else surface
+        draw_bitzkey(surface, agent.dna, point, radius, alive=agent.alive, opacity=opacity, light=light)
         if agent.species == "plant":
             return
-        draw_hide(self.screen, agent.hide, point, radius)
-        draw_gear(self.screen, agent.weapon or (4 if agent.carried_stone else 0), agent.armour_worn, point, radius)
+        draw_hide(surface, agent.hide, point, radius)
+        draw_gear(surface, agent.weapon or (4 if agent.carried_stone else 0), agent.armour_worn, point, radius)
         if radius >= UI(MAP_MARKS_RADIUS) and agent.alive:  # near enough to see its herd's flag and the one it follows
             marks = self._marks_of(agent)
             if marks.get("herd") is not None:
-                draw_flag(self.screen, marks["herd"], point, radius)
+                draw_flag(surface, marks["herd"], point, radius)
             if marks.get("leader") is not None:
                 small = max(2, radius * 2 // 5)
-                draw_bitzkey(self.screen, marks["leader"].dna, (point[0] - radius + small // 2, point[1] - radius + small // 2), small, ring_width=1)
+                draw_bitzkey(surface, marks["leader"].dna, (point[0] - radius + small // 2, point[1] - radius + small // 2), small, ring_width=1)
         if agent.alive and agent.leader:  # recognised a leader: a crown above it, a star for each rank
-            draw_crown(self.screen, point, radius, agent.rank)
+            draw_crown(surface, point, radius, agent.rank)
+
+    def _draw_halos(self, agent: Bitzkey, point: tuple[int, int], radius: int) -> None:
+        """The rings round a Bitzkey selected, picked, or on the export list."""
+        if agent.identifier == self.selected_id or (agent.alive and agent.identifier in self.graph.selection):
+            draw_reticle(self.screen, point, round((radius + RING_WIDTH + UI(3)) * reticle_pulse()))
+        if agent.identifier in self.export_list:
+            pg.draw.circle(self.screen, EXPORTING, point, radius + RING_WIDTH + UI(6), max(1, UI(1)))
+
+    def _heard(self, agent: Bitzkey, point: tuple[int, int], view: pg.Rect, nearness: float, heard: list) -> None:
+        """A call it made this turn, to be heard at that loudness from that side of the view."""
+        if not agent.alive or agent.call == world.SILENT or agent.call_turn != self.simulation.turn:
+            return
+        loudness = CALL_VOLUME * (0.3 + 0.7 * nearness) * (0.25 + 0.75 * agent.physique("size"))
+        sounds = [agent.call]  # its sounds in order: its first word, its second, its message's units
+        if agent.call >= world.FIRST_CALL:
+            sounds += [world.FIRST_CALL + sound for sound in agent.sounds if sound >= 0]
+            if agent.call2 >= world.FIRST_CALL:
+                sounds += [agent.call2, *(world.FIRST_CALL + sound for sound in agent.sounds2 if sound >= 0)]
+            if agent.units_turn == agent.call_turn:
+                for unit in agent.units[:agent.unit_count]:
+                    if unit[1] >= world.FIRST_CALL:
+                        sounds += [unit[1], *(world.FIRST_CALL + sound for sound in unit[2:4] if sound >= 0)]
+        heard.append((tuple(sounds), loudness, max(-1.0, min(1.0, (point[0] - view.centerx) / (view.width / 2)))))
 
     def _corpse_opacity(self, agent: Bitzkey) -> float:
         """How visible a Bitzkey is: fully while alive, then fading as its corpse decays, gone
