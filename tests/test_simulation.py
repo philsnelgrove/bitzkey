@@ -16,7 +16,7 @@ from tools.Simulation import ARMOUR_JOY, BUILD_THRILL, COMMUNICATION_JOY, CRAFT_
 
 def setUpModule():  # grown bodies: a Bitzkey made at age 0 isn't feeble here, unless a test says so
     global _grown, _common, _grazers, _plenty
-    _grown = patch.multiple("tools.Simulation", OFF_HOURS_SIGHT=1.0, FEEBLE_YOUTH=0.0, SMALL_HIDING=0.0, DEFAULT_YEAR_LENGTH=360, SLEEP=0, GRAZER_SPAWN_GROUP=5,
+    _grown = patch.multiple("tools.Simulation", OFF_HOURS_SIGHT=1.0, FEEBLE_YOUTH=0.0, BLIND_BREEDING=0.0, SMALL_HIDING=0.0, DEFAULT_YEAR_LENGTH=360, SLEEP=0, GRAZER_SPAWN_GROUP=5,
                             GRAZER_INFANCY=1.0, GRAZER_GESTATION=1.0,  # grazers as other animals, unless a test says so
                             **EIGHT_TURN_DAYS)  # and small grazer groups, so a test's world stays small  # and 360-turn years, no sleeping, spans in eight-turn days
     _grown.start()
@@ -1657,7 +1657,7 @@ class NewTraitTests(unittest.TestCase):
     def test_outside_foresight_learns_how_near_it_will_next_sense_a_hunter_prey_and_meat(self):
         from tools.Brain import OUTPUTS, OUTSIDE, OUTSIDE_SENSES, later_sound
         self.assertEqual(OUTPUTS[OUTSIDE:OUTSIDE + 3], ("foresee_threat", "foresee_prey", "foresee_carrion"))
-        self.assertEqual(len(OUTPUTS[OUTSIDE:]), 21 + 7 + 21 + 2 + 2 + 18 + 10)  # then the seven wishes, then pointing, then attention, then pointing at one
+        self.assertEqual(len(OUTPUTS[OUTSIDE:]), 21 + 12 + 21 + 2 + 2 + 18 + 10)  # then the twelve wishes, then pointing, then attention, then pointing at one
         self.assertFalse(later_sound(OUTSIDE))
         self.assertTrue(later_sound(OUTSIDE - 1))
         grazer = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
@@ -1702,11 +1702,12 @@ class NewTraitTests(unittest.TestCase):
         for action, wish in (("go_west", "wish_near"), ("walk_east", "wish_away"), ("flee", "wish_flee"),
                              ("browse", "wish_eat"), ("offer", "wish_trade")):
             hearer.last_choice = ACTIONS.index(action)
-            self.assertEqual(self.simulation.deeds_of(hearer, caller), 1 << WISHES.index(wish))
+            breed = 1 << WISHES.index("wish_breed") if action == "go_west" and hearer.can_breed else 0  # coming near a caller who would breed
+            self.assertEqual(self.simulation.deeds_of(hearer, caller), (1 << WISHES.index(wish)) | breed)
         hearer.last_choice = ACTIONS.index("go_north")  # neither nearer nor further
         self.assertEqual(self.simulation.deeds_of(hearer, caller), 0)
         self.assertEqual(OUTPUTS[WISH], "wish_near")
-        self.assertEqual(OUTPUTS[WISH + len(WISHES) - 1], "wish_fight")
+        self.assertEqual(OUTPUTS[WISH + len(WISHES) - 1], "wish_build")
         with patch.multiple("tools.Simulation", INTENT=1.0, WISH_LEARNING=1.0):
             for index in range(12):
                 self.simulation._add_agent(encode_dna("grazer", intellect=7, sight=7), 2 + index % 4, 2 + index // 4)
@@ -1729,7 +1730,7 @@ class NewTraitTests(unittest.TestCase):
         self.assertEqual(OUTPUTS[-1 - 10], "sixth_call_5")  # then a second word's sounds
         self.assertEqual(OUTPUTS[-1], "unit_concept_word")  # then a message's units
         self.assertEqual(len(OUTPUTS), POINT + len(OUTSIDE_SENSES) + 4 + 18 + 10)
-        self.assertEqual(SENSES[-307:-301], ("pointed", "pointed_closeness", "attending", "sees_pointing", "watched", "addressed"))
+        self.assertEqual(SENSES[-319:-313], ("pointed", "pointed_closeness", "attending", "sees_pointing", "watched", "addressed"))
         dull = self.simulation._add_agent(encode_dna("grazer", sociability=1, intellect=1), 1, 1)
         keen = self.simulation._add_agent(encode_dna("grazer", sociability=7, intellect=7), 8, 8)
         self.assertGreater(Simulation.willing_to_learn(keen), Simulation.willing_to_learn(dull))
@@ -3739,6 +3740,7 @@ class CallTests(unittest.TestCase):
         speaker.point_turn = world.turn - 5  # a word with no finger to it: nothing to guess at
         self.assertNotIn(ACTIONS.index("learn"), world._sense(learner)[1])
 
+    @patch.object(simulation_module, "CALL_PRICE", 0.0)  # the price of calling aside, so the gain shows alone
     def test_learning_a_word_a_right_guess_is_worth_the_learn_gain_to_both_a_wrong_one_nothing(self):
         from tools.Brain import POINT, call_output
         sm = simulation_module
@@ -5491,11 +5493,13 @@ class MaterialTests(unittest.TestCase):
         self.assertEqual(weak.bow_uses, 2)
 
     def test_one_who_sees_the_caller_it_hears_may_read_what_it_meant_by_its_intellect(self):
+        from tools.Brain import OUTPUTS, WISH, POINT
         simulation = Simulation(30, 30, 0, seed=1)
         caller = simulation._add_agent(encode_dna("predator", size=3), 10, 10)
         listener = simulation._add_agent(encode_dna("predator", size=3, sight=4), 12, 10)
         simulation._index_cells()
         caller.last_senses, caller.last_call, caller.last_choice = [0.0] * len(SENSES), simulation_module.FIRST_CALL, ACTIONS.index("hunt")
+        caller.intent, caller.point, caller.point_turn = 4, 0, simulation.turn - 1  # wish_eat, pointing at the first outside thing
         listener.last_senses, listener.heard_from, listener.heard_turn = [0.0] * len(SENSES), caller.identifier, simulation.turn
         listener.mind["intellect"] = 0.0
         self.assertEqual(simulation._body_language_lessons(listener, 1.0, 5.0), [])  # none of it, however plainly seen
@@ -5506,7 +5510,8 @@ class MaterialTests(unittest.TestCase):
             listener.x = 12
             lessons = simulation._body_language_lessons(listener, 1.0, 5.0)
         self.assertEqual([(action, target) for _, action, target in lessons],
-                         [(simulation_module.call_output(simulation_module.FIRST_CALL), 5.0), (sound_output(1, -1), 5.0), (ACTIONS.index("hunt"), 1.0)])
+                         [(simulation_module.call_output(simulation_module.FIRST_CALL), 5.0), (sound_output(1, -1), 5.0), (ACTIONS.index("hunt"), 1.0),
+                          (POINT, 5.0), (POINT, 5.0)])  # what it pointed at; not what it wanted
 
     def test_a_whole_fruit_may_be_planted_and_feeds_the_ground_as_if_fertilized(self):
         simulation = Simulation(30, 30, 0, seed=1)
@@ -6085,7 +6090,7 @@ class LandTests(unittest.TestCase):
         simulation._credit_callers(plans, {1: (0.0,)})
         self.assertEqual(caller.order_hearers, 1)
         self.assertAlmostEqual(caller.order_credit, -0.5)
-        self.assertAlmostEqual(caller.reward, sm.ORDER_JOY * -0.5 * caller.feeling("sociability") * caller.value(sm.TALK_VALUE))
+        self.assertAlmostEqual(caller.reward, sm.ORDER_JOY * -0.5 * sm.SOCIAL_SCALE * sm.Simulation._social_intel_scale(hearer, caller) * caller.value(sm.TALK_VALUE))
         hearer.order_from = caller.identifier + 1  # heard from another: nothing to this one
         simulation._credit_callers(plans, {1: (0.0,)})
         self.assertEqual(caller.order_credit, 0.0)
@@ -6113,7 +6118,7 @@ class LandTests(unittest.TestCase):
         simulation._credit_callers(plans, {1: (0.0,)})
         self.assertEqual(caller.influence_hearers, 1)
         self.assertAlmostEqual(caller.influence_credit, 0.4)
-        self.assertAlmostEqual(caller.reward, sm.INFLUENCE_JOY * 0.4 * caller.feeling("sociability") * caller.value(sm.TALK_VALUE))
+        self.assertAlmostEqual(caller.reward, sm.INFLUENCE_JOY * 0.4 * sm.SOCIAL_SCALE * sm.Simulation._social_intel_scale(hearer, caller) * caller.value(sm.TALK_VALUE))
         hearer.influence_turn = now - 5  # a choice made before: nothing
         simulation._credit_callers(plans, {1: (0.0,)})
         self.assertEqual(caller.influence_credit, 0.0)
@@ -6444,3 +6449,67 @@ class InitiativeTest(unittest.TestCase):
         self.assertAlmostEqual(young.reward, before + sm.ANSWERED_JOY * young.feeling("sociability"))
         self.assertEqual(world.initiative_tally["grazer"]["answered_back"], 1)
         self.assertEqual(situation["answers"], [-1, -1])
+
+
+class WishWordsTest(unittest.TestCase):
+    """Wish-words, instinct and blind breeding: as the C++ version's tests."""
+
+    def setUp(self):
+        self.simulation = Simulation(width=10, height=10, population=0, seed=3)
+        self.simulation.grass.clear()
+
+    def test_a_calls_number_and_a_word_made_surer_weakened_replaced_and_one_call_one_wish(self):
+        from tools.Brain import WISH_BREED, WISH_FLEE
+        from tools.Simulation import learn_wish_word, word_key
+        self.assertEqual(word_key(SILENT, [-1, -1]), -1)
+        self.assertEqual(word_key(FIRST_CALL + 2, [-1, 4]), 2 * 36)  # a stop ends the word
+        self.assertEqual(word_key(FIRST_CALL + 2, [0, 4]), 2 * 36 + 1 * 6 + 5)
+        one = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
+        word, other = word_key(FIRST_CALL + 1, [3, -1]), word_key(FIRST_CALL, [-1, -1])
+        learn_wish_word(one, WISH_BREED, word, 0.3)
+        self.assertEqual((one.wish_word[WISH_BREED], round(one.wish_sure[WISH_BREED], 9)), (word, 0.3))
+        learn_wish_word(one, WISH_BREED, word, 0.3)
+        self.assertAlmostEqual(one.wish_sure[WISH_BREED], 0.51)
+        learn_wish_word(one, WISH_BREED, other, 0.3)  # another word weakens it
+        self.assertEqual(one.wish_word[WISH_BREED], word)
+        self.assertAlmostEqual(one.wish_sure[WISH_BREED], 0.21)
+        learn_wish_word(one, WISH_BREED, other, 0.3)  # and, once it is weak enough, takes its place
+        self.assertEqual(one.wish_word[WISH_BREED], other)
+        self.assertAlmostEqual(one.wish_sure[WISH_BREED], 0.3)
+        learn_wish_word(one, WISH_FLEE, other, 0.1)  # held more surely for breeding: weakened there, not taken
+        self.assertEqual(one.wish_word[WISH_FLEE], -1)
+        self.assertAlmostEqual(one.wish_sure[WISH_BREED], 0.2)
+        learn_wish_word(one, WISH_FLEE, other, 0.2)
+        self.assertEqual((one.wish_word[WISH_BREED], one.wish_word[WISH_FLEE]), (-1, -1))
+        learn_wish_word(one, WISH_FLEE, other, 0.2)  # now free, it is fleeing's
+        self.assertEqual(one.wish_word[WISH_FLEE], other)
+
+    def test_instinct_moves_one_of_little_intellect_to_call_the_most_urgent_first(self):
+        from tools.Brain import WISH_BREED, WISH_DEFEND, WISH_FEED, WISH_FLEE
+        dull = self.simulation._add_agent(encode_dna("grazer", intellect=1), 5, 5)
+        bright = self.simulation._add_agent(encode_dna("grazer", intellect=6), 8, 8)
+        dull.cooldown, dull.in_heat, dull.hunger = 0, True, 0
+        bright.cooldown, bright.in_heat = 0, True
+        if dull.can_breed:
+            self.assertEqual(self.simulation.instinct_wish(dull, False), WISH_BREED)
+        self.assertEqual(self.simulation.instinct_wish(bright, False), -1)  # its brain alone
+        dull.hunger = 100
+        self.assertEqual(self.simulation.instinct_wish(dull, False), WISH_FEED)
+        self.assertEqual(self.simulation.instinct_wish(dull, True), WISH_FLEE)
+        dull.struck_turn = self.simulation.turn
+        self.assertEqual(self.simulation.instinct_wish(dull, True), WISH_DEFEND)
+        dull.struck_turn, dull.hunger, dull.cooldown = -1, 0, 50  # not ready: nothing moves it
+        self.assertEqual(self.simulation.instinct_wish(dull, False), -1)
+        with patch("tools.Simulation.INSTINCT_INTELLECT", -1):
+            dull.hunger = 100
+            self.assertEqual(self.simulation.instinct_wish(dull, False), -1)
+
+    def test_coming_nearer_meets_a_wish_to_breed_only_when_ready(self):
+        from tools.Brain import WISH_BREED, WISH_NEAR
+        caller = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
+        hearer = self.simulation._add_agent(encode_dna("grazer"), 8, 5)
+        hearer.last_choice = ACTIONS.index("go_west")
+        hearer.cooldown = 5  # not ready itself: coming nearer is only coming nearer
+        self.assertEqual(self.simulation.deeds_of(hearer, caller), 1 << WISH_NEAR)
+        with patch("tools.Simulation.BREED_WISH_READY", 0.0):
+            self.assertEqual(self.simulation.deeds_of(hearer, caller), (1 << WISH_NEAR) | (1 << WISH_BREED))

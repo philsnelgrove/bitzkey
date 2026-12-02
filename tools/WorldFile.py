@@ -309,6 +309,15 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
         "woo_senses": (numbers.senses(agent.woo_senses) if agent.woo_senses is not None
                        and (agent.woo_to >= 0 or agent.came_turn > agent.came_taught_turn) else None),
         "wooed_call": ([[int(v) for v in agent.wooed_call[0]], [int(v) for v in agent.wooed_call[1]]] if agent.wooed_call is not None else None),
+        "wish_words": [int(v) for v in agent.wish_word], "wish_sure": [float(v) for v in agent.wish_sure],  # see WISH_WORDS
+        "wish_heard": [agent.wish_heard_from, agent.wish_heard_turn, agent.wish_heard_wish, agent.wish_heard_word, agent.wish_met_turn,
+                       int(agent.wish_recognised)],
+        "acted_on": agent.acted_on,
+        "wished_mating": [agent.breed_wish_from, agent.breed_wish_turn, agent.wished_mating_turn, agent.wished_mating_taught_turn,
+                          agent.breed_come_deed, agent.wished_came_turn, agent.wished_came_taught_turn, *[int(v) for v in agent.breed_wish_outputs]],
+        "breed_wish_senses": (numbers.senses(agent.breed_wish_senses) if agent.breed_wish_senses is not None
+                              and agent.wished_mating_turn > agent.wished_mating_taught_turn else None),
+        "breed_come_senses": numbers.senses(agent.breed_come_senses) if agent.breed_come_deed >= 0 and agent.breed_come_senses is not None else None,
         "last_choice": int(agent.last_choice), "last_forced": bool(agent.last_forced), "last_panicked": bool(agent.last_panicked), "last_wellbeing": float(agent.last_wellbeing),
         "reward": float(agent.reward), "last_comfort": float(agent.last_comfort),
         "odds": {action: float(chance) for action, chance in agent.odds.items()},
@@ -541,6 +550,26 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
             agent.hawk_to = -1
         c = record.get("sold_call")
         agent.sold_call = (np.asarray(c[0], dtype=np.int8), [int(v) for v in c[1]]) if int(h[11]) and c is not None else None
+    if record.get("wish_words") is not None and record.get("wish_sure") is not None:  # see WISH_WORDS
+        words, sure = record["wish_words"], record["wish_sure"]
+        for wish in range(min(len(agent.wish_word), len(words), len(sure))):
+            agent.wish_word[wish], agent.wish_sure[wish] = int(words[wish]), float(sure[wish])
+    heard = record.get("wish_heard")
+    if heard is not None and len(heard) >= 6:
+        (agent.wish_heard_from, agent.wish_heard_turn, agent.wish_heard_wish, agent.wish_heard_word,
+         agent.wish_met_turn) = (int(v) for v in heard[:5])
+        agent.wish_recognised = bool(heard[5])
+    agent.acted_on = int(record.get("acted_on", -1))
+    mated = record.get("wished_mating")
+    if mated is not None and len(mated) >= 10:  # see WISHED_MATING_JOY
+        (agent.breed_wish_from, agent.breed_wish_turn, agent.wished_mating_turn, agent.wished_mating_taught_turn) = (int(v) for v in mated[:4])
+        agent.breed_come_deed = numbers.action(int(mated[4])) if int(mated[4]) >= 0 else -1
+        agent.wished_came_turn, agent.wished_came_taught_turn = int(mated[5]), int(mated[6])
+        agent.breed_wish_outputs = [int(v) for v in mated[7:10]]
+    if record.get("breed_wish_senses") is not None:
+        agent.breed_wish_senses = numbers.senses(record["breed_wish_senses"])
+    if record.get("breed_come_senses") is not None:
+        agent.breed_come_senses = numbers.senses(record["breed_come_senses"])
     if record.get("wooing") is not None:  # see WOO_JOY
         w = record["wooing"]
         agent.woo_call_turn, agent.woo_to = int(w[0]), int(w[1])

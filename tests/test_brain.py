@@ -15,7 +15,7 @@ from tools.Simulation import EIGHT_TURN_DAYS
 
 def setUpModule():  # grown bodies: a Bitzkey made at age 0 isn't feeble here, unless a test says so
     global _grown
-    _grown = patch.multiple("tools.Simulation", FEEBLE_YOUTH=0.0, SMALL_HIDING=0.0, DEFAULT_YEAR_LENGTH=360, SLEEP=0, **EIGHT_TURN_DAYS)  # and 360-turn years, no sleeping, spans in eight-turn days
+    _grown = patch.multiple("tools.Simulation", FEEBLE_YOUTH=0.0, BLIND_BREEDING=0.0, SMALL_HIDING=0.0, DEFAULT_YEAR_LENGTH=360, SLEEP=0, **EIGHT_TURN_DAYS)  # and 360-turn years, no sleeping, spans in eight-turn days
     _grown.start()
 
 
@@ -215,7 +215,7 @@ class BrainTests(unittest.TestCase):
         self.assertLess(changes[1], changes[0] - 0.1)
 
     def test_there_are_236_senses(self):
-        self.assertEqual(INPUT_SIZE, 551)
+        self.assertEqual(INPUT_SIZE, 563)
 
     def test_a_childs_brain_is_made_exactly_as_the_cpp_version_makes_it_from_the_same_seed(self):
         rng = random.Random(7)
@@ -224,9 +224,9 @@ class BrainTests(unittest.TestCase):
         # As bitzkey_cpp's Brain::inherit makes them, to the last bit.
         self.assertEqual([float(child.layers[0][0][3][11]), float(child.layers[0][0][44][89]), float(child.layers[1][1][20]),
                           float(child.layers[2][0][5][7]), float(child.output_weights[23][44]), float(child.output_biases[3])],
-                         [0.04384631484660167, -0.0263793816833454, -0.007284246173427805, -0.10425118520639229,
-                          -3.6890627279138714e-06, -0.00025493425772084625])  # the output layer held in hundredths
-        self.assertEqual(rng.random(), 0.10315144776437257)  # one draw of the world's for the child
+                         [-0.011024673212592963, -0.01278317075665968, -0.10377594054288666, -0.16769767477949013,
+                          0.00020161462306474885, 0.0009423540942257216])  # the output layer held in hundredths; re-pinned for 563 senses
+        self.assertEqual(rng.random(), 0.4828523966364927)  # one draw of the world's for the child
 
     def test_a_childs_brain_is_its_parents_nudged_by_normal_mutations_of_the_mutations_size(self):
         rng = random.Random(5)

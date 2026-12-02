@@ -55,8 +55,10 @@ OUTSIDE = MORE_SOUNDS + len(LATER_SOUNDS)  # the first of them
 # Wishes: last of all its outputs, what a caller expects to gain were one who heard its call then to come nearer, go
 # further off, flee, rest, eat, trade or fight; learnt from how its own turn went (see WISH_LEARNING and INTENT). As the
 # C++ version's.
-WISHES = ("wish_near", "wish_away", "wish_flee", "wish_rest", "wish_eat", "wish_trade", "wish_fight")
-WISH_NEAR, WISH_AWAY, WISH_FLEE, WISH_REST, WISH_EAT, WISH_TRADE, WISH_FIGHT = range(len(WISHES))
+WISHES = ("wish_near", "wish_away", "wish_flee", "wish_rest", "wish_eat", "wish_trade", "wish_fight",
+          "wish_breed", "wish_attack_that", "wish_feed", "wish_defend", "wish_build")
+(WISH_NEAR, WISH_AWAY, WISH_FLEE, WISH_REST, WISH_EAT, WISH_TRADE, WISH_FIGHT,
+ WISH_BREED, WISH_ATTACK_THAT, WISH_FEED, WISH_DEFEND, WISH_BUILD) = range(len(WISHES))
 WISH = OUTSIDE + len(OUTSIDE_FORESEEN)  # the first of them
 # Pointing: last of all its outputs, how a caller values pointing, as it calls, at each outside thing it foresees, the
 # same 21 in the same order; taught by how much less surprised by that thing its hearers then were (see POINTING). As
@@ -254,8 +256,12 @@ SENSES = (
     # A message's units (see MESSAGE_UNITS): what it has said so far, then the units of the loudest call it heard.
     *(f"said_unit_{place}_{kind}" for place in range(1, 5) for kind in UNIT_KIND_NAMES),
     *(f"heard_unit_{place}_{kind}" for place in range(1, 5) for kind in UNIT_KIND_NAMES),
+    # A wish-word it holds, heard (see WISH_WORDS): for each wish, how surely the call heard is the one it would say itself
+    # for that wish; what it would mean by it, which another may not. As the C++ version's.
+    *(f"heard_{wish}" for wish in WISHES),
 )
 INPUT_SIZE = len(SENSES)
+HEARD_WISH_SENSE = SENSES.index("heard_wish_near")
 MEMORY_SENSE = SENSES.index("memory_1")  # the first sense of what the memory held
 IMAGINED_SENSE = SENSES.index("imagined_1")
 UTTERANCE_SENSE = SENSES.index("heard_first_1")
@@ -322,7 +328,8 @@ SPARSE_SENSES = frozenset((
     "goal", "goal_urgency", "goal_closeness", "goal_one_family", "goal_desire", "goal_depth", "goal_stuck", "goal_project", "goal_instructed", "goal_enemy", *(f"goal_need_{need}" for need in NEED_NAMES),
     *(f"goal_{thing}" for thing in OUTSIDE_THINGS), "goal_one", *(f"goal_deed_{action}" for action in ACTIONS), "meant", "meant_closeness", "named", "named_closeness", "named_me", *(f"meant_{action}" for action in ACTIONS),
     *(f"heard_{place}_{sound}" for place in ("fourth", "fifth", "sixth") for sound in range(1, 6)),
-    *(f"{side}_unit_{place}_{kind}" for side in ("said", "heard") for place in range(1, 5) for kind in UNIT_KIND_NAMES)))
+    *(f"{side}_unit_{place}_{kind}" for side in ("said", "heard") for place in range(1, 5) for kind in UNIT_KIND_NAMES),
+    *(f"heard_{wish}" for wish in WISHES)))
 _READ_SCALE = np.array([1.0 if name in SIGNED_SENSES else 2.0 for name in SENSES])
 _READ_SHIFT = np.array([0.0 if name in SIGNED_SENSES or name in SPARSE_SENSES else -1.0 for name in SENSES])
 

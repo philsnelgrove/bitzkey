@@ -21,7 +21,7 @@ import numpy as np
 from tools.Brain import _READ_SCALE, _READ_SHIFT  # how a brain reads each sense, to undo it
 import tools.Brain as brain_rules  # its rules, as they now stand
 from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FIRST_CALL, MAX_SOUNDS, sound_output, FORESEEN, FORESIGHT, MEMORY_GATES, MEMORY_NEURONS, OUTPUTS, SENSES, SILENT, Brain, BrainBatch, call_output,
-                         OUTSIDE, OUTSIDE_FORESEEN, OUTSIDE_SENSES, VOICE_SENSES, utterance_sense, WISH, WISHES, POINT, POINTED_SENSE, GOAL_SENSE, GOAL_NEED_SENSE, GOAL_DESIRE_SENSE, GOAL_THING_SENSE, GOAL_ONE_SENSE, GOAL_DEED_SENSE, MEANT_SENSE, NAMED_SENSE, MEANT_DEED_SENSE, utterance2_sense, word2_output, ATTEND, ATTEND_YES, ATTEND_NO, POINT_ONE, POINT_ONE_THING, POINT_SELF, POINT_SELF_THING, point_output,
+                         OUTSIDE, OUTSIDE_FORESEEN, OUTSIDE_SENSES, VOICE_SENSES, utterance_sense, WISH, WISHES, HEARD_WISH_SENSE, WISH_BREED, WISH_ATTACK_THAT, WISH_FEED, WISH_DEFEND, WISH_BUILD, WISH_FLEE, OUTSIDE_THINGS, POINT, POINTED_SENSE, GOAL_SENSE, GOAL_NEED_SENSE, GOAL_DESIRE_SENSE, GOAL_THING_SENSE, GOAL_ONE_SENSE, GOAL_DEED_SENSE, MEANT_SENSE, NAMED_SENSE, MEANT_DEED_SENSE, utterance2_sense, word2_output, ATTEND, ATTEND_YES, ATTEND_NO, POINT_ONE, POINT_ONE_THING, POINT_SELF, POINT_SELF_THING, point_output,
                          choice_odds, depth_for, gene_senses, imagined_call, imagining, make_senses, memory_after, width_for,
                          MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense)
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
@@ -615,6 +615,7 @@ def scrambled(senses, seed: int):
     out[MEANT_SENSE:MEANT_SENSE + 2] = 0.0
     out[NAMED_SENSE:NAMED_SENSE + 4] = 0.0
     out[MEANT_DEED_SENSE:MEANT_DEED_SENSE + len(ACTIONS)] = 0.0
+    out[HEARD_WISH_SENSE:HEARD_WISH_SENSE + len(WISHES)] = 0.0
     return out
 
 
@@ -638,12 +639,51 @@ def with_said(senses, units, count: int):
 _DEAF_SENSES = None  # the senses of hearing, found once
 
 
+GOAL_URGENCY_SENSE = SENSES.index("goal_urgency")
+HEARD_CALL_SENSES = tuple(SENSES.index(f"heard_call_{sound}") for sound in range(1, CALL_COUNT + 1))
+
+
+def word_key(call: int, sounds) -> int:
+    """A call as one number (see WISH_WORDS): its first sound and the two after it; -1 for silence. As the C++ version's."""
+    if call < FIRST_CALL:
+        return -1
+    key, stopped = call - FIRST_CALL, False
+    for sound in list(sounds)[:2]:
+        stopped = stopped or sound < 0
+        key = key * 6 + (0 if stopped else sound + 1)
+    return key
+
+
+def learn_wish_word(agent, wish: int, key: int, rate: float) -> None:
+    """Its word for the wish made the surer, or, if another call, weakened and replaced once gone; one call is one
+    wish's word: held for another wish it is weakened there, and not taken while held there more surely. As the C++ version's."""
+    if wish < 0 or wish >= len(agent.wish_word) or key < 0 or rate <= 0:
+        return
+    here = agent.wish_sure[wish] if agent.wish_word[wish] == key else 0.0
+    outheld = False
+    for other in range(len(agent.wish_word)):
+        if other == wish or agent.wish_word[other] != key:
+            continue
+        outheld = outheld or agent.wish_sure[other] > here
+        agent.wish_sure[other] -= rate
+        if agent.wish_sure[other] <= 0:
+            agent.wish_sure[other], agent.wish_word[other] = 0.0, -1
+    if outheld:
+        return
+    if agent.wish_word[wish] == key:
+        agent.wish_sure[wish] += rate * (1.0 - agent.wish_sure[wish])
+    elif agent.wish_word[wish] < 0 or agent.wish_sure[wish] <= rate:
+        agent.wish_word[wish], agent.wish_sure[wish] = key, rate
+    else:
+        agent.wish_sure[wish] -= rate
+
+
 def deafened(senses):
     """Its senses with all it heard this turn taken out (see INFLUENCE_JOY). As the C++ version's."""
     global _DEAF_SENSES
     if _DEAF_SENSES is None:
         from tools.Brain import SENSES as _names
-        heard = ("heard_call_", "heard_first_", "heard_second_", "heard_third_", "heard_fourth_", "heard_fifth_", "heard_sixth_", "voice_", "named")
+        heard = ("heard_call_", "heard_first_", "heard_second_", "heard_third_", "heard_fourth_", "heard_fifth_", "heard_sixth_", "voice_", "named", "heard_wish_")
         _DEAF_SENSES = [i for i, n in enumerate(_names) if n.startswith(heard) or n in ("caller_known", "caller_regard", "pointed", "pointed_closeness",
                                                                                           "addressed", "meant", "meant_closeness") or n.startswith("meant_") and n != "meant_closeness"]
     deaf = np.array(senses, dtype=float, copy=True)
@@ -701,6 +741,15 @@ LEXICON_INHERIT = 0.5
 LEXICON_HEED = 0.1
 LEXICON_ACT = 0.2
 LEXICON_WORTH_RATE = 0.05
+# Blind breeding (see BLIND_BREEDING in the C++ version): none senses whether another is ready to breed; a try beside any
+# willing adult of its kind comes to pass only if both are, else it is refused and the one asked thinks REFUSED_REGARD less
+# of the asker.
+BLIND_BREEDING = 1.0
+REFUSED_REGARD = 0.5
+# Cue desire (an experiment, off): hearing a sound, it wants the deed that has most often paid just after it (see the C++).
+CUE_DESIRE = 0.0
+CUE_KEEP = 0.9
+CUE_BLIND = 0.0
 # Sense of duty (the user's idea), hidden, 0..7: TRAIT_MAX times the mean of loyalty, kinship and sociability, times one
 # less dominance. Told by family or one it regards well, the teller's deed is its duty to DUTY_SWAY times as likely (1
 # chance, 0 shuns it), and its LEXICON_ACT for that deed is felt times 1 plus DUTY_FELT times its duty less 1. As the C++ version's.
@@ -766,6 +815,25 @@ ECHO = 0.0  # 2 until 1.166: on the call bench it halved what calls tell in a cl
 # who then did that. As the C++ version's. 0 for none.
 INTENT = 1.0
 WISH_LEARNING = 1.0
+LISTEN_INTENT = 0.1
+SOCIAL_SCALE = 1.0
+LISTEN_INTENT_REGARD = 1.0
+# Heeded (see HEEDED_JOY in the C++ version): a caller one of whose hearers did what it wished is pleased, by their social
+# scale, its care for the hearer and how it values talk, for up to INFLUENCE_HEARERS a call; a wish to breed only when ready.
+HEEDED_JOY = 0.1
+WISHED_MATING_JOY = 1.0  # a wish to breed met and a mating within WOO_WINDOW: the caller's wish and sounds, the hearer's deed taught
+BREED_WISH_READY = 1.0  # 1: coming nearer meets a wish to breed only when the one coming is ready itself
+HEED_RESPECT = 2.0  # a respected caller's pull on each action's value multiplied by 1 + this times the respect
+GOAL_YIELD = 0.5  # and its goal's urgency and desire felt this much less, times the respect
+HEED_REGARD = 2.0  # its herd and those it knows respected wholly; regard (family full) lifts the pull by this times it
+UNREADY_BREED_CALL = 0.25  # the pain of calling wishing to breed when it cannot
+INSTINCT_INTELLECT = 2  # intellect this or less: calls by instinct when struck, panicked, starving or ready (-1 for none)
+WISH_WORDS = 1.0  # wish-words (see WISH_WORDS in the C++ version)
+WISH_HABIT = 0.05
+WISH_ADOPT = 0.3
+WISH_SPEAK = 1.0
+WISH_WINDOW = 3
+CALL_PRICE = 0.5  # each call taught this much less, and a regarding hearer that ignores it pained; as the C++ version's
 # Pointing: as it calls, a caller points at one of the 21 outside things it foresees, by its Point outputs' odds; its
 # hearers sense how close that thing is to them, not what it is; each Point output is taught, at POINTING of its learning
 # rate, by how much less surprised by that thing its hearers then were, and the call UNDERSTOOD times it. As the C++
@@ -787,6 +855,7 @@ WATCHED_REPEAT = 1.0
 # One it knows (an acquaintance, a parent or its young) calling or pointing, it attends unbidden, untaught, with chance
 # KNOWN_ATTEND times its sociability. As the C++ version's.
 KNOWN_ATTEND = 1.0
+ATTEND_REGARD = 0.5
 ATTEND_FORCED = 2  # not an output: attended unbidden
 # The arena, for experiments only: sense only the first ARENA_THINGS outside things in ARENA_ORDER (grass, plant, herd,
 # then threat, then the rest); with chance ARENA_BLIND one that heard a call senses none that turn. As the C++ version's.
@@ -1155,7 +1224,7 @@ CHILD_CALL_LEARNING = 1.0
 # Body language: one that sees the caller of its kind it hears may read what it meant, a chance of BODY_LANGUAGE for
 # each point of its intellect (none at 0): it learns, as a child its parent's call, to make that call where the caller
 # made it and, hearing it, what the caller then did. Unseen, or not read, a call is only what its own turns teach it.
-BODY_LANGUAGE = 0.1
+BODY_LANGUAGE = 0.6
 ELDER_COMFORT = 0.5
 ELDER_REACH = 3
 FOLLOW_SAFETY = 0.5
@@ -1934,6 +2003,32 @@ class Bitzkey:
     hawked_sales: int = 0
     hawked_buys: int = 0
     woo_call_turn: int = -1  # wooing (see WOO_JOY): as the C++ version's
+    acted_on: int = -1  # whom its last deed was done to, for its callers' wishes (see deeds_of)
+    # Wished into a mating (see WISHED_MATING_JOY): as hearer, the caller whose wish to breed it met, when, the deed and
+    # what it sensed; as caller, what it sensed and the sounds it made with that wish; the turns a mating came of it, and was taught.
+    breed_wish_from: int = -1
+    breed_wish_turn: int = -1
+    wished_mating_turn: int = -1
+    wished_mating_taught_turn: int = -1
+    breed_wish_senses: object = None
+    breed_wish_outputs: list = field(default_factory=lambda: [-1, -1, -1])
+    breed_come_deed: int = -1
+    wished_came_turn: int = -1
+    wished_came_taught_turn: int = -1
+    breed_come_senses: object = None
+    # Wish-words (see WISH_WORDS): for each wish its word (a word_key, -1 none) and how surely; and the last wish heard.
+    wish_word: list = field(default_factory=lambda: [-1] * 12)
+    wish_sure: list = field(default_factory=lambda: [0.0] * 12)
+    wish_heard_from: int = -1
+    wish_heard_turn: int = -1
+    wish_heard_wish: int = -1
+    wish_heard_word: int = -1
+    wish_met_turn: int = -1
+    wish_recognised: bool = False
+    cue_tally: list | None = None  # see CUE_DESIRE: by sound heard, how often each deed then paid
+    cue_sound: int = -1
+    cue_wanted: int = -1
+    cue_want: float = 0.0
     woo_to: int = -1
     woo_deed: int = -1
     woo_move_turn: int = -1
@@ -2043,6 +2138,7 @@ class Bitzkey:
     held_intent: int = -1
     wishes_done: int = 0
     intent_met: int = 0
+    intent_scale_sum: float = 0.0
     wish_advantage: float = 0.0
     wish_judged: bool = False
     # Pointing (see POINTING): what it pointed at as it last called and the turn, and the call before; as its held call
@@ -2597,7 +2693,8 @@ def add_instincts(agent: Bitzkey, valued: list[float], options: list[int], hunge
     if agent.generation == 0:  # the first of a world, their brains untrained, have an instinct to breed besides
         call += FIRST_BREEDING_INSTINCT
     if call and agent.can_breed:  # the mating call: to breed if it can, else to court a mate it seeks
-        valued[BREED if BREED in options else COURT] += call
+        if BREED in options or BLIND_BREEDING <= 0:  # blind: no seeking a mate it cannot see is ready
+            valued[BREED if BREED in options else COURT] += call
     scavenger = agent.scavenger
     valued[SCAVENGE] += CARRION_CRAVING * scavenger  # a carrion-eater's craving
     valued[HUNT] -= CARRION_AVERSION * scavenger  # and its aversion to killing for itself
@@ -3540,6 +3637,14 @@ class Simulation:
         """Parent, child or sibling."""
         return (one.mother == other.identifier or one.father == other.identifier or other.mother == one.identifier
                 or other.father == one.identifier or (one.mother >= 0 and one.mother == other.mother) or (one.father >= 0 and one.father == other.father))
+
+    @staticmethod
+    def _social_intel_scale(a: Bitzkey, b: Bitzkey) -> float:
+        """How much a call's pay is worth to a pair: each party's sociability (a half plus its trait) and
+        intelligence (a half plus its share), multiplied. 1 for middling pair, up to 4 for two extremes,
+        down to 1/16 for two zeros."""
+        return ((0.5 + a.feeling("sociability")) * (0.5 + b.feeling("sociability"))
+                * (0.5 + a.intelligence) * (0.5 + b.intelligence))
 
     def _culture_seen(self, seer: Bitzkey, doer: Bitzkey, culture: str) -> None:
         """The esteem its kind's culture gives a deed seen done by one of its kind."""
@@ -4534,6 +4639,12 @@ class Simulation:
             if squares is not None and aim not in squares:
                 aim = (x, y)  # kept in its biome
             spot = self._spot_near(aim, space, terrain)
+            if squares is not None and spot is not None and spot not in squares:
+                # Crowded out of its biome: the nearest square of the biome with room instead, if there is one.
+                inside = [cell for cell in biome if self.suits(terrain, cell) and self._room_in(cell) >= space]
+                if inside:
+                    spot = min(inside, key=lambda cell: (min(abs(cell[0] - aim[0]), self.width - abs(cell[0] - aim[0]))
+                                                         + abs(cell[1] - aim[1])))
             if spot is not None:  # only where there is room
                 self._add_agent(dna, *spot, brain=brain.copy() if brain else None, mind=mind)
 
@@ -5030,6 +5141,25 @@ class Simulation:
                                      and not any(option in startling for option in options)))
                 and not (agent.last_senses is not None and (FORCED_LESSONS or not agent.last_forced or agent.last_panicked))
                 for agent, _, options, _ in plans]
+        # Heeding the respected (see HEED_RESPECT): each hearer of a caller of its kind it respects, its goal felt less.
+        respect: dict[int, float] = {}  # by plan: the gain on that call's pull
+        if (HEED_RESPECT > 0 or HEED_REGARD > 0 or GOAL_YIELD > 0) and not DEAF:
+            for index, (agent, senses, options, situation) in enumerate(plans):
+                caller = situation.get("heard_from")
+                if (idle[index] or not isinstance(caller, Bitzkey) or caller is agent or agent.species == "plant"
+                        or not caller.alive or caller.species != agent.species):
+                    continue
+                kin = self._family(agent, caller)
+                regard = 1.0 if kin else max(0.0, min(1.0, self._regard_for(agent, caller)))
+                known = kin or self._herd_mate(agent, caller) or any(one.identifier == caller.identifier for one in agent.known)
+                respected = 1.0 if known else regard  # its herd and those it knows wholly, as family
+                if respected <= 0:
+                    continue
+                if GOAL_YIELD > 0:
+                    senses[GOAL_URGENCY_SENSE] *= 1.0 - GOAL_YIELD * respected
+                    senses[GOAL_DESIRE_SENSE] *= 1.0 - GOAL_YIELD * respected
+                if HEED_RESPECT > 0 or HEED_REGARD > 0:
+                    respect[index] = 1.0 + HEED_RESPECT * respected + HEED_REGARD * regard
         # The other brains, of a shape, are worked as one batch: valued together, then taught together.
         groups: dict[tuple[int, int], list[int]] = {}
         for index, (agent, *_) in enumerate(plans):
@@ -5090,6 +5220,17 @@ class Simulation:
                 # no choice.
                 if ACTIONS[agent.last_choice] == "rest" and not agent.last_forced:
                     reward -= RESTING_UNEASE * plans[index][3].get("exposure", 0.0)
+                if CUE_DESIRE > 0 and agent.cue_sound >= 0 and 0 <= agent.last_choice < len(ACTIONS) and reward > 0:
+                    if agent.cue_wanted == agent.last_choice:  # what it wanted, found
+                        reward += agent.cue_want
+                    if agent.cue_tally is None:
+                        agent.cue_tally = [[0.0] * len(ACTIONS) for _ in range(CALL_COUNT)]
+                    row = agent.cue_tally[agent.cue_sound]
+                    for deed in range(len(row)):
+                        row[deed] *= CUE_KEEP
+                    about = (int(whim(agent.identifier ^ 0x43554542, self.turn) * len(ACTIONS)) % len(ACTIONS) if CUE_BLIND > 0
+                             else agent.last_choice)
+                    row[about] += 1.0
                 changes[index] = what_changed(agent.species, agent.last_senses, plans[index][1])
                 if agent.expected is not None and FORESIGHT_LEARNING > 0:  # what came, against what it imagined
                     agent.surprise = sum(abs(change - max(-1.0, min(1.0, foreseen))) for change, foreseen in zip(changes[index], agent.expected)) / len(FORESEEN)
@@ -5114,6 +5255,15 @@ class Simulation:
                     self._foresee(plans[index][0], change, plans[index][1])
             for index in members:  # what each values beyond the Value limit, taught back to it
                 self._rein_in(plans[index][0], plans[index][1], values[index])
+        amplified: dict[int, list[float]] = {}  # by plan: what the respected call's stronger pull added to each action
+        for index, gain in respect.items():  # thought again with the call taken out, the call's pull made the stronger
+            agent, senses = plans[index][0], plans[index][1]
+            deaf = agent.brain.values(deafened(senses))
+            raw = list(values[index])
+            values[index] = list(values[index])
+            for action in range(len(ACTIONS)):
+                values[index][action] = float(deaf[action] + gain * (raw[action] - deaf[action]))
+            amplified[index] = [values[index][action] - raw[action] for action in range(len(ACTIONS))]
         actions = []
         # Naming: the caller each heard tell of something last turn, and of what (taken before any tells again).
         told = {}
@@ -5182,6 +5332,26 @@ class Simulation:
                     and agent.meant_deed in options):  # told: its duty sways it
                 valued = list(valued)
                 valued[agent.meant_deed] += brain_rules.TEMPERATURE * DUTY_SWAY * math.log(max(0.01, self.duty(agent)))
+            agent.cue_sound = agent.cue_wanted = -1
+            agent.cue_want = 0.0
+            if CUE_DESIRE > 0 and not idle[index]:  # a sound it heard stirs wanting what that sound has come before
+                loudest = 0.0
+                for sound in range(CALL_COUNT):
+                    heard_now = senses[HEARD_CALL_SENSES[sound]]
+                    if heard_now > loudest:
+                        loudest, agent.cue_sound = heard_now, sound
+                if agent.cue_sound >= 0 and agent.cue_tally:
+                    row, total, top, wanted = agent.cue_tally[agent.cue_sound], 0.0, 0.0, -1
+                    for option in options:
+                        if 0 <= option < len(ACTIONS):
+                            total += row[option]
+                            if row[option] > top:
+                                top, wanted = row[option], option
+                    if wanted >= 0 and total > 0:
+                        agent.cue_wanted = wanted
+                        agent.cue_want = CUE_DESIRE * top / total * min(1.0, total / 5.0)
+                        valued = list(valued)
+                        valued[wanted] += agent.cue_want
             sights = self._imagine(agent, senses, options, calls_valued, situation) if not idle[index] else {}
             if sights:  # each against the others, so imagining favours none of them over the rest of its options
                 mean = sum(foreseen_worth(sight) for sight in sights.values()) / len(sights)
@@ -5236,7 +5406,8 @@ class Simulation:
             agent.sounds, agent.last_sounds = [-1, -1], [-1, -1]
             agent.call2, agent.last_call2, agent.sounds2, agent.last_sounds2 = -1, -1, [-1, -1], [-1, -1]
             if not idle[index]:  # what its brain made of what it chose, to judge the turn against
-                agent.chosen_value, agent.chosen_turn = valued[choice], self.turn
+                agent.chosen_value = valued[choice] - (amplified[index][choice] if index in amplified and choice < len(ACTIONS) else 0.0)  # its brain's own, unswayed
+                agent.chosen_turn = self.turn
                 heeded = situation.get("heard_from")
                 agent.call_heeded = -1 if heeded is None else heeded.identifier
             agent.call_kind = 0
@@ -5248,6 +5419,15 @@ class Simulation:
                                      if agent.has_foresaw else -1.0)
             # Attention: hearing a call, or seeing one point, whether to attend to that one, by its brain's odds.
             agent.attend_choice = -1
+            # Priority: hearing one it regards, it turns to that caller, the more surely the more sociable.
+            if (POINTING > 0 and not idle[index] and situation.get("attend_to", -1) >= 0 and ATTEND_REGARD > 0
+                    and agent.attend_choice < 0):
+                regard_caller = self.find_agent(situation["attend_to"])
+                if (regard_caller is not None and regard_caller.alive and regard_caller is not agent):
+                    regard = max(0.0, min(1.0, self._regard_for(agent, regard_caller)))
+                    if regard > 0 and whim(agent.identifier ^ 0x52454741, self.turn) < ATTEND_REGARD * regard * agent.feeling("sociability"):
+                        agent.attend_choice = ATTEND_FORCED
+                        agent.attending, agent.attend_turn = situation["attend_to"], self.turn
             if (POINTING > 0 and not idle[index] and situation.get("attend_to", -1) >= 0 and situation.get("attend_known")
                     and KNOWN_ATTEND > 0
                     and whim(agent.identifier ^ 0x4B4E4F57, self.turn) < KNOWN_ATTEND * agent.feeling("sociability")):
@@ -5326,8 +5506,27 @@ class Simulation:
                         if best is not None:
                             agent.call = best - len(ACTIONS)
                             situation["babbled"] = True
+                    # By instinct (see INSTINCT_INTELLECT): moved, it calls, the sound its brain likes best.
+                    if agent.call == SILENT and self.instinct_wish(agent, bool(situation.get("panic"))) >= 0:
+                        best = None
+                        for call in offered or [SILENT]:
+                            output = call_output(call)
+                            if call != SILENT and (best is None or weighed[output] > weighed[best]):
+                                best = output
+                        if best is not None:
+                            agent.call = best - len(ACTIONS)
+                # Its word for what it wishes (see WISH_WORDS): calling, it may say that, as sure as it is of it.
+                word_said = False
+                if WISH_WORDS > 0 and WISH_SPEAK > 0 and INTENT > 0 and forced < 0 and agent.call >= FIRST_CALL:
+                    wish = self.choose_wish(agent, calls_valued, bool(situation.get("panic")))
+                    key = agent.wish_word[wish] if wish >= 0 else -1
+                    if key >= 0 and whim(agent.identifier ^ 0x57574F52, self.turn) < WISH_SPEAK * agent.wish_sure[wish] * (0.5 + agent.feeling("sociability")):
+                        agent.call = FIRST_CALL + key // 36
+                        first_sound, second_sound = key // 6 % 6 - 1, key % 6 - 1
+                        agent.sounds = [first_sound, second_sound if first_sound >= 0 else -1]
+                        word_said = True
                 # A sound may run on: at each place after the first, it stops or adds one of the five, by its brain alone.
-                for place in range(1, min(CALL_LENGTH, MAX_SOUNDS)) if forced < 0 and agent.call >= FIRST_CALL else ():
+                for place in range(1, min(CALL_LENGTH, MAX_SOUNDS)) if forced < 0 and not word_said and agent.call >= FIRST_CALL else ():
                     roll, picked = whim(agent.identifier * MAX_SOUNDS + place, self.turn), sound_output(place, -1)
                     odds = choice_odds(calls_valued, [sound_output(place, sound) for sound in range(-1, CALL_COUNT)], CALL_TEMPERATURE)
                     if ECHO > 0 and startled >= 0 and agent.echo_of[startled][place] > 0:
@@ -5343,7 +5542,7 @@ class Simulation:
                         break  # it stopped
                     agent.sounds[place - 1] = sound
                 # And it may go on to a second word (see CALL_WORDS), sound by sound, by its brain alone.
-                for place in range(min(CALL_LENGTH, MAX_SOUNDS)) if CALL_WORDS > 1 and forced < 0 and agent.call >= FIRST_CALL else ():
+                for place in range(min(CALL_LENGTH, MAX_SOUNDS)) if CALL_WORDS > 1 and forced < 0 and not word_said and agent.call >= FIRST_CALL else ():
                     roll, picked = whim((agent.identifier ^ 0x57320000) + place, self.turn), word2_output(place, -1)
                     for output, chance in choice_odds(calls_valued, [word2_output(place, sound) for sound in range(-1, CALL_COUNT)], CALL_TEMPERATURE).items():
                         roll -= chance
@@ -5378,10 +5577,10 @@ class Simulation:
                 best_sound = max(calls_valued[call_output(call)] for call in range(FIRST_CALL, FIRST_CALL + CALL_COUNT))
                 agent.quiet_wish = float(calls_valued[call_output(SILENT)] - best_sound)  # see PARENT_HUSH
                 if INTENT > 0 and agent.call >= FIRST_CALL:  # with Intent, the wish it values most as it calls
-                    agent.intent = 0
-                    for wish in range(1, len(WISHES)):
-                        if calls_valued[WISH + wish] > calls_valued[WISH + agent.intent]:
-                            agent.intent = wish
+                    ready = agent.can_breed
+                    agent.intent = self.choose_wish(agent, calls_valued, bool(situation.get("panic")))
+                    if agent.intent == WISH_BREED and not ready and UNREADY_BREED_CALL > 0:
+                        agent.reward -= UNREADY_BREED_CALL  # see UNREADY_BREED_CALL
                 if POINTING > 0 and agent.call >= FIRST_CALL:  # and what it points at, by its brain's odds, as it picks a sound
                     roll, picked = whim(agent.identifier ^ 0x504F494E, self.turn), POINT
                     learning_one = (ACTIONS[choice] == "learn" and situation.get("learn_by") is not None
@@ -5553,7 +5752,8 @@ class Simulation:
         # Close enough to breed with: the most dominant willing partner, the first found on a tie.
         # An envious one wants the best-provided mate too.
         envy = self._envy_of(agent)
-        mate = max((other for other in self._nearby(agent, MATE_REACH) if self._compatible(agent, other) and other.can_breed),
+        mate = max((other for other in self._nearby(agent, MATE_REACH) if self._compatible(agent, other)
+                    and ((not other.infant and not other.feeble) if BLIND_BREEDING > 0 else other.can_breed)),  # blind: any willing adult
                    key=lambda other: other.mind["dominance"] + TRAIT_MAX * envy * self._possessions(other), default=None)
         nurseries = self._free_cells_near(agent)
         prey = [other for other in neighbors if self._preys_on(agent, other)]
@@ -5571,6 +5771,8 @@ class Simulation:
         kill = self._nearest_kill(agent, sight) if agent.species in ("omnivore", "predator") else None
         prey_sight = sight + (PREDATOR_SIGHT if agent.species == "predator" else 0)
         quarry, hunter, suitor, flora = self._look_around(agent, sight, prey_sight)
+        if BLIND_BREEDING > 0:
+            suitor = None  # blind: none is seen to be ready
         if HUNTERS_HEAR and quarry is None and agent.species in ("predator", "omnivore"):  # prey it heard call, out of sight
             nearest = None
             for other in self._nearby(agent, MAX_CALL_REACH):
@@ -5596,7 +5798,7 @@ class Simulation:
                 elif quarry is None and away < foe_away and self._is_foe(agent, other):
                     foe_away, shoot_at = away, other
         call_range = {"predator": MATING_CALL_RANGE, "omnivore": OMNIVORE_MATING_CALL_RANGE}.get(agent.species, 0.0)
-        if suitor is None and call_range > 0 and agent.can_breed:  # the mating call reaches further
+        if BLIND_BREEDING <= 0 and suitor is None and call_range > 0 and agent.can_breed:  # the mating call reaches further
             suitor = next((other for other in self._nearby(agent, int(call_range * sight), sighted=False)
                            if self._compatible(agent, other) and other.can_breed), None)
         if suitor is not None and not suitor.leader and self._leaders > 0 and agent.can_breed:  # a leader in sight is courted first
@@ -5711,7 +5913,7 @@ class Simulation:
         pack = agent.species == "predator"
         if suitor and self._may_breed(agent, suitor) and (not pack or self._homeward(agent, suitor.y, discomfort)):
             available.add("court")  # courting only a partner it could then breed with
-        if mate and nurseries and self._may_breed(agent, mate):
+        if mate and nurseries and self._may_breed(agent, agent if BLIND_BREEDING > 0 else mate):  # blind: its own readiness alone
             available.add("breed")
         if quarry and (not pack or self._homeward(agent, quarry.y, discomfort)):
             available.add("hunt")
@@ -6183,6 +6385,17 @@ class Simulation:
                     agent.called_turn, agent.called_one, agent.called_close = self.turn, name[3], near
                     agent.word_from = caller.identifier
                 break
+        if WISH_WORDS > 0 and caller is not None and caller.call >= FIRST_CALL and caller is not agent:  # a wish-word it holds, heard
+            key = word_key(caller.call, caller.sounds)
+            agent.wish_recognised = False
+            for wish in range(len(WISHES)):
+                if agent.wish_word[wish] != key:
+                    continue
+                senses[HEARD_WISH_SENSE + wish] = agent.wish_sure[wish]
+                agent.wish_recognised = agent.wish_recognised or wish == caller.intent
+            if caller.intent >= 0:  # what it wished, to judge this one's deeds against for a while
+                agent.wish_heard_from, agent.wish_heard_turn = caller.identifier, self.turn
+                agent.wish_heard_wish, agent.wish_heard_word = caller.intent, key
         if caller is not None:  # a call with its own name is for it; with a name it has for another, for that one
             agent.meant_for_me = senses[NAMED_SENSE + 3] > 0
             agent.meant_for_other = not agent.meant_for_me and agent.called_turn == self.turn
@@ -7139,7 +7352,8 @@ class Simulation:
 
     def _body_language_lessons(self, listener: Bitzkey, target: float, call_target: float) -> list[tuple]:
         """One that sees the caller of its kind it hears, reading what it meant by its intellect (see BODY_LANGUAGE): the
-        call, in the caller's situation, to make; and what the caller then did, in its own senses, to take in."""
+        call, in the caller's situation, to make; and what the caller then did, in its own senses, to take in; and what
+        the caller pointed at, as its point."""
         if BODY_LANGUAGE <= 0 or listener.heard_turn != self.turn or listener.heard_from < 0:
             return []
         if CHILD_CALL_LEARNING > 0 and listener.infant and listener.heard_from in (listener.mother, listener.father):
@@ -7153,8 +7367,13 @@ class Simulation:
             return []  # seen, but not read
         copied = self._copied_call_target(listener, caller, call_target)
         where = listener.last_senses if COPY_OWN_SENSES else caller.last_senses
-        return [*((where, output, copied) for output in self._utterance_outputs(caller) if output >= 0),  # its whole call
-                (listener.last_senses, caller.last_choice, target)]
+        lessons = [*((where, output, copied) for output in self._utterance_outputs(caller) if output >= 0),  # its whole call
+                   (listener.last_senses, caller.last_choice, target)]  # what the caller then did
+        pointed = caller.pointed_at(self.turn - 1)
+        if 0 <= pointed < len(OUTSIDE_SENSES):  # what the caller pointed at as it called: one of the outside things
+            point_output = POINT + pointed
+            lessons += [(where, point_output, copied) for output in self._utterance_outputs(caller) if output >= 0]
+        return lessons
 
     @staticmethod
     def _utterance2_outputs(agent: Bitzkey) -> list[int]:
@@ -7256,6 +7475,8 @@ class Simulation:
             quiet[NAMED_SENSE + part] = 0.0
         for deed in range(len(ACTIONS)):
             quiet[MEANT_DEED_SENSE + deed] = 0.0
+        for wish in range(len(WISHES)):
+            quiet[HEARD_WISH_SENSE + wish] = 0.0
         for place in range(MAX_SOUNDS):
             for sound in range(CALL_COUNT):
                 quiet[utterance2_sense(place, sound)] = 0.0
@@ -7443,6 +7664,7 @@ class Simulation:
         for plan in plans:
             agent = plan[0]
             agent.call_credit, agent.call_listeners, agent.wishes_done, agent.intent_met = 0.0, 0, 0, 0
+            agent.intent_scale_sum = 0.0
             agent.arena_credit, agent.arena_listeners = 0.0, 0
             agent.influence_credit, agent.influence_hearers = 0.0, 0
             agent.order_credit, agent.order_hearers = 0.0, 0
@@ -7452,6 +7674,26 @@ class Simulation:
                 agent = plans[index][0]
                 if agent.call_held and agent.chosen_turn == self.turn - 1:
                     agent.wish_judged, agent.wish_advantage = True, lesson[0] - agent.chosen_value
+        # Wish-words (see WISH_WORDS): a hearer whose deed met the wish it heard within the window; each takes up the word.
+        for plan in plans if WISH_WORDS > 0 else ():
+            listener = plan[0]
+            if (listener.last_senses is None or listener.chosen_turn != self.turn - 1 or listener.wish_heard_from < 0
+                    or listener.wish_heard_wish < 0 or listener.wish_met_turn == listener.wish_heard_turn
+                    or listener.chosen_turn < listener.wish_heard_turn or listener.chosen_turn - listener.wish_heard_turn >= WISH_WINDOW):
+                continue
+            caller = self.find_agent(listener.wish_heard_from)
+            if caller is None or not caller.alive or caller is listener:
+                continue
+            wish = listener.wish_heard_wish
+            first = listener.chosen_turn == listener.wish_heard_turn
+            if not (self.deeds_of(listener, caller) >> wish) & 1:
+                continue
+            listener.wish_met_turn = listener.wish_heard_turn
+            learn_wish_word(caller, wish, listener.wish_heard_word, WISH_ADOPT)
+            learn_wish_word(listener, wish, listener.wish_heard_word, WISH_ADOPT)
+            if not first and HEEDED_JOY > 0 and (wish != WISH_BREED or caller.can_breed):  # met late: heeded all the same
+                care = 1.0 if self._family(caller, listener) else max(0.25, self._regard_for(caller, listener))
+                caller.reward += HEEDED_JOY * SOCIAL_SCALE * self._social_intel_scale(listener, caller) * care * caller.value(TALK_VALUE)
         if CALL_EMPATHY <= 0 and not wishing and ARENA_PAYOFF <= 0 and INFLUENCE_JOY <= 0 and INFLUENCE_LESSON <= 0 and ORDER_JOY <= 0 and ORDER_LESSON <= 0:
             return
         for index, lesson in lessons.items():
@@ -7468,12 +7710,12 @@ class Simulation:
                 caller.influence_credit += moved
                 caller.influence_life += moved
                 caller.influence_moved += moved > 0.05
-                caller.reward += INFLUENCE_JOY * moved * caller.feeling("sociability") * caller.value(TALK_VALUE)
+                caller.reward += INFLUENCE_JOY * moved * SOCIAL_SCALE * self._social_intel_scale(listener, caller) * caller.value(TALK_VALUE)
             if ((ORDER_JOY > 0 or ORDER_LESSON > 0) and listener.order_turn == listener.chosen_turn and listener.order_from == caller.identifier
                     and caller.order_hearers < INFLUENCE_HEARERS):  # its word order, against this one's habit of hearing
                 caller.order_hearers += 1
                 caller.order_credit += listener.order_agreed
-                caller.reward += ORDER_JOY * listener.order_agreed * caller.feeling("sociability") * caller.value(TALK_VALUE)
+                caller.reward += ORDER_JOY * listener.order_agreed * SOCIAL_SCALE * self._social_intel_scale(listener, caller) * caller.value(TALK_VALUE)
                 tally = self.message_tally.setdefault(caller.species, {"order_judged": 0, "order_moved": 0.0})
                 tally["agree_credited"] = tally.get("agree_credited", 0) + 1
                 tally["agree_credit"] = tally.get("agree_credit", 0.0) + listener.order_agreed
@@ -7483,8 +7725,9 @@ class Simulation:
                 caller.arena_credit += lesson[0] - listener.chosen_value
                 caller.arena_listeners += 1
             care = 1.0 if self._family(caller, listener) else max(0.25, self._regard_for(caller, listener))
+            scale = SOCIAL_SCALE * self._social_intel_scale(listener, caller)
             if CALL_EMPATHY > 0:
-                caller.call_credit += care * (lesson[0] - listener.chosen_value)
+                caller.call_credit += care * scale * (lesson[0] - listener.chosen_value)
             caller.call_listeners += 1
             if not wishing:
                 continue
@@ -7492,6 +7735,26 @@ class Simulation:
             caller.wishes_done |= deeds
             if caller.held_intent >= 0:
                 caller.intent_met += (deeds >> caller.held_intent) & 1
+                if (deeds >> caller.held_intent) & 1:
+                    caller.intent_scale_sum += self._social_intel_scale(listener, caller)
+                    if (HEEDED_JOY > 0 and caller.intent_met <= INFLUENCE_HEARERS
+                            and (caller.held_intent != WISH_BREED or caller.can_breed)):  # heeded (see HEEDED_JOY); to breed only when ready
+                        caller.reward += HEEDED_JOY * scale * care * caller.value(TALK_VALUE)
+                    if caller.held_intent == WISH_BREED and WISHED_MATING_JOY > 0:  # it may yet come to a mating
+                        listener.breed_wish_from, listener.breed_wish_turn = caller.identifier, self.turn
+                        listener.breed_come_deed = listener.last_choice
+                        listener.breed_come_senses = np.array(listener.last_senses, dtype=float, copy=True)
+                        caller.breed_wish_senses = np.array(caller.call_senses, dtype=float, copy=True) if caller.call_senses is not None else None
+                        caller.breed_wish_outputs = list(caller.call_outputs)
+                    if LISTEN_INTENT > 0:
+                        listener_regard = min(1.0, max(0.0, self._regard_for(listener, caller)))
+                        regard_multiplier = 1.0 + LISTEN_INTENT_REGARD * listener_regard
+                        listener.reward += LISTEN_INTENT * scale * care * regard_multiplier
+                elif CALL_PRICE > 0:
+                    # Ignoring a caller's intent costs the listener, scaled by regard and social scale.
+                    listener_regard = min(1.0, max(0.0, self._regard_for(listener, caller)))
+                    if listener_regard > 0.0:
+                        listener.reward -= CALL_PRICE * scale * care * listener_regard
 
     def deeds_of(self, hearer: Bitzkey, caller: Bitzkey) -> int:
         """The deeds of `hearer`'s last choice, as `caller`'s wishes name them, a bit for each (see INTENT)."""
@@ -7505,6 +7768,8 @@ class Simulation:
             toward = dx * east + dy * (caller.y - hearer.y)
             if toward > 0:
                 deeds |= 1 << WISHES.index("wish_near")
+                if BREED_WISH_READY <= 0 or hearer.can_breed:  # coming near a caller who would breed, ready itself: understood
+                    deeds |= 1 << WISH_BREED
             if toward < 0:
                 deeds |= 1 << WISHES.index("wish_away")
         kinds = {"flee": "wish_flee", "rest": "wish_rest", "give": "wish_trade", "offer": "wish_trade",
@@ -7513,7 +7778,51 @@ class Simulation:
                  **{fight: "wish_fight" for fight in ("hunt", "attack", "defend", "shoot")}}
         if name in kinds:
             deeds |= 1 << WISHES.index(kinds[name])
+        on = hearer.acted_on
+        near_caller = abs(caller.x - hearer.x) + abs(caller.y - hearer.y)
+        if name == "breed" and on == caller.identifier:
+            deeds |= 1 << WISH_BREED
+        if name in ("hunt", "attack", "shoot"):  # what the caller pointed at: that one, or one of that kind of thing
+            pointed = caller.held_point
+            if ((pointed == POINT_ONE_THING and on >= 0 and on in (caller.point_one, caller.prior_point_one))
+                    or (on >= 0 and pointed in (OUTSIDE_THINGS.index("threat"), OUTSIDE_THINGS.index("prey"), OUTSIDE_THINGS.index("foe")))):
+                deeds |= 1 << WISH_ATTACK_THAT
+        if name in ("give", "offer") and on == caller.identifier:
+            deeds |= 1 << WISH_FEED
+        if name == "feed_young" and hearer.identifier in (caller.mother, caller.father) and near_caller <= 1:
+            deeds |= 1 << WISH_FEED
+        if name == "defend" and near_caller <= 3:  # struck at one beside the caller
+            deeds |= 1 << WISH_DEFEND
+        if name in ("construct", "build_road"):
+            deeds |= 1 << WISH_BUILD
         return deeds
+
+    def instinct_wish(self, agent: Bitzkey, panic: bool) -> int:
+        """What moves one of little intellect to call by instinct (see INSTINCT_INTELLECT), most urgent first; -1 for
+        nothing. As the C++ version's."""
+        if INSTINCT_INTELLECT < 0 or agent.species == "plant" or agent.mind["intellect"] > INSTINCT_INTELLECT:
+            return -1
+        if agent.struck_turn >= 0 and agent.struck_turn >= self.turn - 1:
+            return WISH_DEFEND
+        if agent.panicked or panic:
+            return WISH_FLEE
+        if agent.hunger >= 100:
+            return WISH_FEED
+        if agent.can_breed:
+            return WISH_BREED
+        return -1
+
+    def choose_wish(self, agent: Bitzkey, values, panic: bool) -> int:
+        """Its brain's likeliest wish, but by instinct never to breed when it cannot, and as moved. As the C++ version's."""
+        instinctive = INSTINCT_INTELLECT >= 0 and agent.mind["intellect"] <= INSTINCT_INTELLECT
+        ready, intent = agent.can_breed, -1
+        for wish in range(len(WISHES)):
+            if wish == WISH_BREED and instinctive and not ready:
+                continue
+            if intent < 0 or values[WISH + wish] > values[WISH + intent]:
+                intent = wish
+        moved = self.instinct_wish(agent, panic) if instinctive else -1
+        return moved if moved >= 0 else intent
 
     def _call_harm_lessons(self, agent: Bitzkey) -> list[tuple]:
         """Struck soon after it called: the call it made taught the harm, against what it sensed as it made it (see
@@ -7694,12 +8003,12 @@ class Simulation:
 
     def _woo_lessons(self, agent: Bitzkey) -> list[tuple]:
         """A wooed mating: the caller's call and the comer's move taught, once each (see WOO_JOY). As the C++ version's."""
-        if WOO_JOY <= 0 or agent.brain is None:
+        if (WOO_JOY <= 0 and WISHED_MATING_JOY <= 0) or agent.brain is None:
             return []
         rate = self._learning_rate(agent)
         value = limited_value(mating_joy(agent, WOO_JOY))
         lessons = []
-        if agent.wooed_turn >= 0 and agent.wooed_turn > agent.wooed_taught_turn:
+        if WOO_JOY > 0 and agent.wooed_turn >= 0 and agent.wooed_turn > agent.wooed_taught_turn:
             agent.wooed_taught_turn = agent.wooed_turn
             if agent.wooed_call is not None and rate > 0:
                 habit_senses, said = agent.wooed_call
@@ -7711,7 +8020,19 @@ class Simulation:
                         lessons.append((senses, output, value, rate))
                     if said[place] < 0:
                         break
-        if agent.came_turn >= 0 and agent.came_turn > agent.came_taught_turn:
+        if WISHED_MATING_JOY > 0 and agent.wished_mating_turn >= 0 and agent.wished_mating_turn > agent.wished_mating_taught_turn:
+            agent.wished_mating_taught_turn = agent.wished_mating_turn  # its wish to breed, and its sounds, which brought a mate
+            if rate > 0 and agent.breed_wish_senses is not None:
+                wished = limited_value(mating_joy(agent, WISHED_MATING_JOY))
+                senses = np.asarray(agent.breed_wish_senses, dtype=float)
+                lessons.append((senses, WISH + WISH_BREED, wished, rate))
+                lessons += [(senses, output, wished, rate) for output in agent.breed_wish_outputs if output >= 0]
+        if WISHED_MATING_JOY > 0 and agent.wished_came_turn >= 0 and agent.wished_came_turn > agent.wished_came_taught_turn:
+            agent.wished_came_taught_turn = agent.wished_came_turn  # the deed with which it met a wish to breed, which brought a mating
+            if rate > 0 and agent.breed_come_deed >= 0 and agent.breed_come_senses is not None:
+                lessons.append((np.asarray(agent.breed_come_senses, dtype=float), agent.breed_come_deed,
+                                limited_value(mating_joy(agent, WISHED_MATING_JOY)), rate))
+        if WOO_JOY > 0 and agent.came_turn >= 0 and agent.came_turn > agent.came_taught_turn:
             agent.came_taught_turn = agent.came_turn
             if WOO_COMER and rate > 0 and agent.woo_deed >= 0 and agent.woo_senses is not None:
                 lessons.append((np.asarray(agent.woo_senses, dtype=float), agent.woo_deed, value, rate))
@@ -7730,12 +8051,14 @@ class Simulation:
         if rate <= 0 or agent.call_senses is None:
             return harm
         target = agent.held_call_target
+        if CALL_PRICE > 0:
+            target -= CALL_PRICE * SOCIAL_SCALE
         if relieved:
             target += NAMING_RELIEF
         if agent.call_listeners > 0:
             target += CALL_EMPATHY * agent.feeling("empathy") * agent.call_credit / agent.call_listeners
         if agent.call_listeners > 0 and agent.held_intent >= 0:
-            target += INTENT * agent.intent_met / agent.call_listeners
+            target += INTENT * agent.intent_scale_sum * SOCIAL_SCALE / agent.call_listeners
         if agent.arena_listeners > 0:
             target += ARENA_PAYOFF * agent.arena_credit / agent.arena_listeners
         target += INFLUENCE_LESSON * agent.influence_credit  # how far it moved its hearers (see INFLUENCE_JOY)
@@ -8018,6 +8341,8 @@ class Simulation:
         if agent.call != SILENT and agent.call_turn == self.turn:  # its call, as it sets about its action
             if WOO_JOY > 0 and agent.can_breed:  # called ready to breed (see WOO_JOY)
                 agent.woo_call_turn = self.turn
+            if WISH_WORDS > 0 and agent.call >= FIRST_CALL and agent.intent >= 0:  # see WISH_WORDS
+                learn_wish_word(agent, agent.intent, word_key(agent.call, agent.sounds), WISH_HABIT)
             if agent.call >= FIRST_CALL:  # its talk, for the probe (see CONVERSE_JOY)
                 agent.talk_calls += 1
                 agent.idle_calls += agent.hunger < 50 and agent.health > 75 and not agent.stuck and agent.struck_turn < self.turn - 1  # no need, no danger
@@ -8114,6 +8439,9 @@ class Simulation:
     def _do(self, agent: Bitzkey, action: str, situation: dict) -> None:
         if agent.species != "plant":
             self._discover(agent)
+        on = situation.get({"hunt": "quarry", "attack": "prey", "defend": "defend_target", "shoot": "shoot_at", "breed": "mate",
+                            "give": "gift_to", "offer": "trade_with"}.get(action, ""))  # whom this deed is done to (see deeds_of)
+        agent.acted_on = on.identifier if isinstance(on, Bitzkey) else -1
         if action == "eat":
             cell = (agent.x, agent.y)
             if not self.grass.get(cell):  # another got here first
@@ -8166,6 +8494,8 @@ class Simulation:
             if not (mate.alive and mate.can_breed and agent.can_breed
                     and abs(mate.x - agent.x) + abs(mate.y - agent.y) <= MATE_REACH):
                 agent.last_action = "was spurned"  # its mate died, moved off or bred with another first
+                if BLIND_BREEDING > 0 and mate.alive and REFUSED_REGARD > 0:  # asked when not ready: refused, and thought less of
+                    self._note_deed(mate, agent, -1.0, REFUSED_REGARD, "plain", True, False)
                 return
             agent.last_action = "mated"  # before breeding, so a parent that dies of it says so
             self._breed(agent, mate)
@@ -9989,6 +10319,9 @@ class Simulation:
         self._note_deed(second, first, MATING_DEED)
         first.matings += 1
         second.matings += 1
+        for caller, comer in ((first, second), (second, first)) if WISHED_MATING_JOY > 0 else ():  # wished into it
+            if comer.breed_wish_from == caller.identifier and comer.breed_wish_turn >= 0 and self.turn - comer.breed_wish_turn <= WOO_WINDOW:
+                caller.wished_mating_turn = comer.wished_came_turn = self.turn
         for caller, comer in ((first, second), (second, first)) if WOO_JOY > 0 else ():  # wooed (see WOO_JOY)
             if (caller.woo_call_turn < 0 or self.turn - caller.woo_call_turn > WOO_WINDOW or comer.woo_to != caller.identifier
                     or comer.woo_move_turn < caller.woo_call_turn or self.turn - comer.woo_move_turn > WOO_WINDOW):
@@ -10549,6 +10882,8 @@ class Simulation:
             child.mother, child.father = mother.identifier, father
             child.mind = mind
             self.inherit_words(child, mother)  # a share of each parent's words (see LEXICON_INHERIT)
+            if WISH_WORDS > 0:  # and its mother's wish-words, half as sure (see WISH_WORDS)
+                child.wish_word, child.wish_sure = list(mother.wish_word), [sure / 2 for sure in mother.wish_sure]
             father_now = self.find_agent(father) if father is not None and father >= 0 else None
             if father_now is not None:
                 self.inherit_words(child, father_now)
@@ -10699,7 +11034,7 @@ class Simulation:
         hunts = agent.species in ("omnivore", "predator")
         hunted = agent.species != "plant"
         browses = agent.species in ("grazer", "omnivore")
-        courts = agent.can_breed
+        courts = agent.can_breed and BLIND_BREEDING <= 0
         cells, x, y = self._cells, agent.x, agent.y
         blocks = self._sight_blocks(agent)
         sx, sy = self.tie_side(agent)
