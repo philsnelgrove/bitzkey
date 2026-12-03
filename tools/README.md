@@ -4,7 +4,7 @@ Bitzkeys began as an arena of sorts.  It was a test to see who would be the last
 So, we started implementing rules... some of them are natural laws, and some of them are instinct.  The goal of these rules was to bring balance to the world.  The first such rules nerfed omnivores by buffing the food gathering of grazers and predators.
 The coming years brought numerous tweaks, balances and special case considerations.  What follows below, is a complete list of every rule and it's definition.  These are all configurable in the sim client.
 
-There are 650 rules in 13 sections. Each gives its default, the range it may be set within and the step it moves by. Rules declared together in the code, because they shape one behaviour, are listed as numbered subsections of the first of them; where such a rule sits in another section, the connection is noted beneath it.
+There are 651 rules in 13 sections. Each gives its default, the range it may be set within and the step it moves by. Rules declared together in the code, because they shape one behaviour, are listed as numbered subsections of the first of them; where such a rule sits in another section, the connection is noted beneath it.
 
 ## Contents
 
@@ -13,7 +13,7 @@ There are 650 rules in 13 sections. Each gives its default, the range it may be 
 3. [Breeding](#3-breeding) (33 rules)
 4. [Feelings](#4-feelings) (26 rules)
 5. [Society](#5-society) (30 rules)
-6. [Mind](#6-mind) (266 rules)
+6. [Mind](#6-mind) (267 rules)
 7. [Fighting](#7-fighting) (147 rules)
 8. [Territory](#8-territory) (12 rules)
 9. [Herding](#9-herding) (9 rules)
@@ -2224,13 +2224,19 @@ How much a wish met teaches the call as the word for it, to the caller and to th
 
 Default **0.3**; from 0 to 1, in steps of 0.05.
 
-#### 6.59.12 Wish spoken (`WISH_SPEAK`)
+#### 6.59.12 Wish sense (`WISH_SENSE`)
+
+How strongly a call heard that it holds as a word for a wish is sensed as that wish (heard_wish_*); 0 ablates the sense, words still kept, said and measured.
+
+Default **1**; from 0 to 1, in steps of 0.05.
+
+#### 6.59.13 Wish spoken (`WISH_SPEAK`)
 
 The chance, times how sure and its sociability, that one calling with a wish it has a word for says that word.
 
 Default **1**; from 0 to 2, in steps of 0.05.
 
-#### 6.59.13 Wish window (`WISH_WINDOW`)
+#### 6.59.14 Wish window (`WISH_WINDOW`)
 
 Turns after hearing a call within which a hearer's deed still meets the caller's wish.
 

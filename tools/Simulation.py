@@ -832,6 +832,7 @@ WISH_WORDS = 1.0  # wish-words (see WISH_WORDS in the C++ version)
 WISH_HABIT = 0.05
 WISH_ADOPT = 0.3
 WISH_SPEAK = 1.0
+WISH_SENSE = 1.0  # ablation: heard_wish senses scaled by this; 0 cuts them
 WISH_WINDOW = 3
 CALL_PRICE = 0.5  # each call taught this much less, and a regarding hearer that ignores it pained; as the C++ version's
 # Pointing: as it calls, a caller points at one of the 21 outside things it foresees, by its Point outputs' odds; its
@@ -6391,7 +6392,7 @@ class Simulation:
             for wish in range(len(WISHES)):
                 if agent.wish_word[wish] != key:
                     continue
-                senses[HEARD_WISH_SENSE + wish] = agent.wish_sure[wish]
+                senses[HEARD_WISH_SENSE + wish] = WISH_SENSE * agent.wish_sure[wish]
                 agent.wish_recognised = agent.wish_recognised or wish == caller.intent
             if caller.intent >= 0:  # what it wished, to judge this one's deeds against for a while
                 agent.wish_heard_from, agent.wish_heard_turn = caller.identifier, self.turn
