@@ -493,6 +493,7 @@ _TABLE: dict[str, list[tuple]] = {
         ("WISH_WORDS", "Wish words", "1: each keeps a call it says for each wish, taught by its own calls and by wishes met, takes up words of callers whose wish it met, says its word for a wish as it wishes, and senses the wish it would mean by a call it hears; 0 off", 0.0, 1.0, 1.0),
         ("WISH_HABIT", "Wish habit", "how much each call made with a wish teaches that call as its word for the wish", 0.0, 1.0, 0.01),
         ("WISH_ADOPT", "Wish adopted", "how much a wish met teaches the call as the word for it, to the caller and to the hearer who met it", 0.0, 1.0, 0.05),
+        ("WISH_HABIT_KEEP", "Habit keeps words", "1: the habit of calling only makes a word it holds for the wish surer; it never gives one, so a word comes only from a wish met or from its mother, and other sounds it makes never wear a word away; 0: every call teaches what it said, wearing its word down", 0.0, 1.0, 1.0),
         ("WISH_SENSE", "Wish sense", "how strongly a call heard that it holds as a word for a wish is sensed as that wish (heard_wish_*); 0 ablates the sense, words still kept, said and measured", 0.0, 1.0, 0.05),
         ("WISH_SPEAK", "Wish spoken", "the chance, times how sure and its sociability, that one calling with a wish it has a word for says that word", 0.0, 2.0, 0.05),
         ("WISH_WINDOW", "Wish window", "turns after hearing a call within which a hearer's deed still meets the caller's wish", 1, 10, 1),

@@ -832,7 +832,8 @@ WISH_WORDS = 1.0  # wish-words (see WISH_WORDS in the C++ version)
 WISH_HABIT = 0.05
 WISH_ADOPT = 0.3
 WISH_SPEAK = 1.0
-WISH_SENSE = 1.0  # ablation: heard_wish senses scaled by this; 0 cuts them
+WISH_SENSE = 1.0
+WISH_HABIT_KEEP = 1.0  # 1: habit only strengthens a held word, never gives one  # ablation: heard_wish senses scaled by this; 0 cuts them
 WISH_WINDOW = 3
 CALL_PRICE = 0.5  # each call taught this much less, and a regarding hearer that ignores it pained; as the C++ version's
 # Pointing: as it calls, a caller points at one of the 21 outside things it foresees, by its Point outputs' odds; its
@@ -8343,7 +8344,10 @@ class Simulation:
             if WOO_JOY > 0 and agent.can_breed:  # called ready to breed (see WOO_JOY)
                 agent.woo_call_turn = self.turn
             if WISH_WORDS > 0 and agent.call >= FIRST_CALL and agent.intent >= 0:  # see WISH_WORDS
-                learn_wish_word(agent, agent.intent, word_key(agent.call, agent.sounds), WISH_HABIT)
+                key = word_key(agent.call, agent.sounds)
+                held = agent.wish_word[agent.intent]
+                if WISH_HABIT_KEEP <= 0 or held == key:  # see WISH_HABIT_KEEP
+                    learn_wish_word(agent, agent.intent, key, WISH_HABIT)
             if agent.call >= FIRST_CALL:  # its talk, for the probe (see CONVERSE_JOY)
                 agent.talk_calls += 1
                 agent.idle_calls += agent.hunger < 50 and agent.health > 75 and not agent.stuck and agent.struck_turn < self.turn - 1  # no need, no danger
