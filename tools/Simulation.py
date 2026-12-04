@@ -834,6 +834,7 @@ WISH_ADOPT = 0.3
 WISH_SPEAK = 1.0
 WISH_SENSE = 1.0  # ablation: heard_wish senses scaled by this; 0 cuts them
 WISH_HABIT_KEEP = 1.0  # 1: habit only strengthens a held word, never gives one
+WISH_FIT = 1.0  # chance a wish word is withheld when its deed does not fit the wish (see the C++ version)
 WISH_THING = 1.0  # a wish word said while pointing at a thing it has a word for may take that word after it (see the C++ version)
 WISH_WINDOW = 3
 CALL_PRICE = 0.5  # each call taught this much less, and a regarding hearer that ignores it pained; as the C++ version's
@@ -5533,6 +5534,9 @@ class Simulation:
                 if WISH_WORDS > 0 and WISH_SPEAK > 0 and INTENT > 0 and forced < 0 and agent.call >= FIRST_CALL:
                     wish = self.choose_wish(agent, calls_valued, bool(situation.get("panic")))
                     key = agent.wish_word[wish] if wish >= 0 else -1
+                    if key >= 0 and WISH_FIT > 0 and not self._wish_fits(agent, wish, choice) and whim(agent.identifier ^ 0x46495457, self.turn) < WISH_FIT:
+                        learn_wish_word(agent, wish, key, WISH_HABIT)  # thought though not said: kept as if said
+                        key = -1  # withheld: the moment does not fit (see WISH_FIT)
                     if key >= 0 and whim(agent.identifier ^ 0x57574F52, self.turn) < WISH_SPEAK * agent.wish_sure[wish] * (0.5 + agent.feeling("sociability")):
                         agent.call = FIRST_CALL + key // 36
                         first_sound, second_sound = key // 6 % 6 - 1, key % 6 - 1
@@ -7806,6 +7810,19 @@ class Simulation:
                     listener_regard = min(1.0, max(0.0, self._regard_for(listener, caller)))
                     if listener_regard > 0.0:
                         listener.reward -= CALL_PRICE * scale * care * listener_regard
+
+    def _wish_fits(self, agent: Bitzkey, wish: int, choice) -> bool:
+        """Whether what `agent` does, or is, answers `wish` (see WISH_FIT)."""
+        name = ACTIONS[choice] if isinstance(choice, int) and 0 <= choice < len(ACTIONS) else str(choice)
+        giving = name in ("give", "offer")
+        fits = {"wish_flee": name == "flee", "wish_rest": name == "rest",
+                "wish_eat": name in ("eat", "forage", "browse", "uproot", "scavenge", "feast", "eat_pile", "eat_carried", "eat_seed", "eat_marrow"),
+                "wish_fight": name in ("hunt", "attack", "defend", "shoot"), "wish_attack_that": name in ("hunt", "attack", "shoot"),
+                "wish_defend": name == "defend" or (agent.struck_turn >= 0 and agent.struck_turn >= self.turn - 1),
+                "wish_build": name in ("construct", "build_road"), "wish_breed": name == "breed" or agent.can_breed,
+                "wish_feed": agent.hunger >= 50 or giving or name == "feed_young", "wish_trade": giving,
+                "wish_near": name.startswith(("go_", "walk_")), "wish_away": name.startswith(("go_", "walk_"))}
+        return fits.get(WISHES[wish], True)
 
     def deeds_of(self, hearer: Bitzkey, caller: Bitzkey) -> int:
         """The deeds of `hearer`'s last choice, as `caller`'s wishes name them, a bit for each (see INTENT)."""
