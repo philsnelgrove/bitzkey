@@ -312,6 +312,9 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
         "wish_words": [int(v) for v in agent.wish_word], "wish_sure": [float(v) for v in agent.wish_sure],  # see WISH_WORDS
         "wish_heard": [agent.wish_heard_from, agent.wish_heard_turn, agent.wish_heard_wish, agent.wish_heard_word, agent.wish_met_turn,
                        int(agent.wish_recognised)],
+        "wish_pair": [agent.wish_said_turn, agent.pair_turn, agent.pair_call, agent.pair_sounds[0], agent.pair_sounds[1], agent.pair_thing,
+                      agent.pair_heard_turn, agent.pair_heard_call, agent.pair_heard_sounds[0], agent.pair_heard_sounds[1],
+                      agent.pair_heard_thing, int(agent.pair_known)],  # see WISH_THING
         "acted_on": agent.acted_on,
         "wished_mating": [agent.breed_wish_from, agent.breed_wish_turn, agent.wished_mating_turn, agent.wished_mating_taught_turn,
                           agent.breed_come_deed, agent.wished_came_turn, agent.wished_came_taught_turn, *[int(v) for v in agent.breed_wish_outputs]],
@@ -559,6 +562,12 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
         (agent.wish_heard_from, agent.wish_heard_turn, agent.wish_heard_wish, agent.wish_heard_word,
          agent.wish_met_turn) = (int(v) for v in heard[:5])
         agent.wish_recognised = bool(heard[5])
+    pair = record.get("wish_pair")  # see WISH_THING
+    if pair is not None and len(pair) >= 12:
+        agent.wish_said_turn, agent.pair_turn, agent.pair_call = int(pair[0]), int(pair[1]), int(pair[2])
+        agent.pair_sounds, agent.pair_thing = [int(pair[3]), int(pair[4])], int(pair[5])
+        agent.pair_heard_turn, agent.pair_heard_call = int(pair[6]), int(pair[7])
+        agent.pair_heard_sounds, agent.pair_heard_thing, agent.pair_known = [int(pair[8]), int(pair[9])], int(pair[10]), bool(pair[11])
     agent.acted_on = int(record.get("acted_on", -1))
     mated = record.get("wished_mating")
     if mated is not None and len(mated) >= 10:  # see WISHED_MATING_JOY

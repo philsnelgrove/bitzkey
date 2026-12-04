@@ -832,8 +832,9 @@ WISH_WORDS = 1.0  # wish-words (see WISH_WORDS in the C++ version)
 WISH_HABIT = 0.05
 WISH_ADOPT = 0.3
 WISH_SPEAK = 1.0
-WISH_SENSE = 1.0
-WISH_HABIT_KEEP = 1.0  # 1: habit only strengthens a held word, never gives one  # ablation: heard_wish senses scaled by this; 0 cuts them
+WISH_SENSE = 1.0  # ablation: heard_wish senses scaled by this; 0 cuts them
+WISH_HABIT_KEEP = 1.0  # 1: habit only strengthens a held word, never gives one
+WISH_THING = 1.0  # a wish word said while pointing at a thing it has a word for may take that word after it (see the C++ version)
 WISH_WINDOW = 3
 CALL_PRICE = 0.5  # each call taught this much less, and a regarding hearer that ignores it pained; as the C++ version's
 # Pointing: as it calls, a caller points at one of the 21 outside things it foresees, by its Point outputs' odds; its
@@ -2027,6 +2028,16 @@ class Bitzkey:
     wish_heard_word: int = -1
     wish_met_turn: int = -1
     wish_recognised: bool = False
+    wish_said_turn: int = -1  # see WISH_THING
+    pair_turn: int = -1
+    pair_call: int = -1
+    pair_thing: int = -1
+    pair_sounds: list = field(default_factory=lambda: [-1, -1])
+    pair_heard_turn: int = -1
+    pair_heard_call: int = -1
+    pair_heard_thing: int = -1
+    pair_heard_sounds: list = field(default_factory=lambda: [-1, -1])
+    pair_known: bool = False
     cue_tally: list | None = None  # see CUE_DESIRE: by sound heard, how often each deed then paid
     cue_sound: int = -1
     cue_wanted: int = -1
@@ -5527,6 +5538,7 @@ class Simulation:
                         first_sound, second_sound = key // 6 % 6 - 1, key % 6 - 1
                         agent.sounds = [first_sound, second_sound if first_sound >= 0 else -1]
                         word_said = True
+                        agent.wish_said_turn = self.turn
                 # A sound may run on: at each place after the first, it stops or adds one of the five, by its brain alone.
                 for place in range(1, min(CALL_LENGTH, MAX_SOUNDS)) if forced < 0 and not word_said and agent.call >= FIRST_CALL else ():
                     roll, picked = whim(agent.identifier * MAX_SOUNDS + place, self.turn), sound_output(place, -1)
@@ -5618,9 +5630,16 @@ class Simulation:
                     cried = CUES and (situation.get("panic") or agent.struck_turn >= self.turn - 1)
                     if (LEXICON_SIZE > 0 and LEXICON_SPEAK > 0 and not cried and not repeated and ACTIONS[choice] != "learn"
                             and not (ACTIONS[choice] == "address" and situation.get("retry_to") is not None)):
+                        pairing = WISH_THING > 0 and MESSAGE_UNITS > 0 and agent.wish_said_turn == self.turn  # see WISH_THING
                         for word in agent.lexicon:
                             if word[3] != agent.point:
                                 continue
+                            if pairing:  # after its wish word, not in its stead
+                                if whim(agent.identifier ^ 0x50414952, self.turn) < WISH_THING * agent.feeling("sociability"):
+                                    agent.pair_turn, agent.pair_call, agent.pair_thing = self.turn, word[0], word[3]
+                                    agent.pair_sounds = [word[1], word[2]]
+                                    word[5] += 1
+                                break
                             if whim(agent.identifier ^ 0x4C455853, self.turn) < LEXICON_SPEAK * agent.feeling("sociability"):
                                 agent.call = agent.last_call = word[0]
                                 agent.sounds, agent.last_sounds = [word[1], word[2]], [word[1], word[2]]
@@ -6333,6 +6352,29 @@ class Simulation:
                 meant = word[3]
                 word[5] += 1
                 agent.meant_turn, agent.meant_thing = self.turn, word[3]  # to be judged next turn (see LEXICON_HEED)
+                agent.meant_close, agent.meant_deed = agent.was_close[word[3]], caller.prior_choice
+                agent.word_from = caller.identifier
+                agent.meant_liked = self._family(agent, caller) or self._regard_for(agent, caller) > 0
+                agent.meant_by_deed = False
+                agent.unknown_turn = -1
+                break
+        if (WISH_THING > 0 and caller is not None and caller.call >= FIRST_CALL and caller.pair_turn == caller.call_turn
+                and caller.unit_count > 0 and caller.units[0][0] == UNIT_THING):  # a wish and its thing heard (see WISH_THING)
+            second = caller.units[0]
+            agent.pair_heard_turn, agent.pair_heard_call, agent.pair_heard_thing = self.turn, second[1], caller.pair_thing
+            agent.pair_heard_sounds = [second[2], second[3]]
+            agent.pair_known = False
+            for word in agent.lexicon:
+                if word[0] != second[1] or [word[1], word[2]] != [second[2], second[3]]:
+                    continue
+                agent.pair_known = True
+                if agent.meant_turn == self.turn:  # its call already meant a thing to it
+                    break
+                senses[MEANT_SENSE] = 1.0
+                senses[MEANT_SENSE + 1] = senses[OUTSIDE_SENSES[word[3]]]
+                meant = word[3]
+                word[5] += 1
+                agent.meant_turn, agent.meant_thing = self.turn, word[3]
                 agent.meant_close, agent.meant_deed = agent.was_close[word[3]], caller.prior_choice
                 agent.word_from = caller.identifier
                 agent.meant_liked = self._family(agent, caller) or self._regard_for(agent, caller) > 0
@@ -7575,9 +7617,14 @@ class Simulation:
             if agent.call >= FIRST_CALL and agent.call_turn == self.turn and agent.brain is not None:
                 agent.units_turn = self.turn
                 speaking.append((agent, ACTIONS.index(action) if isinstance(action, str) else action))
+                if agent.pair_turn == self.turn:  # its thing word first, after its wish word (see WISH_THING)
+                    agent.units[0] = [UNIT_THING, agent.pair_call, agent.pair_sounds[0], agent.pair_sounds[1]]
+                    agent.unit_count = 1
         for place in range(min(MESSAGE_UNITS, MAX_UNITS)):
             going_on = []
             for agent, choice in speaking:
+                if agent.unit_count >= min(MESSAGE_UNITS, MAX_UNITS):  # said all it may (a pair begun for it)
+                    continue
                 valued = list(agent.brain.values(with_said(agent.last_senses, agent.units, agent.unit_count)))
                 outputs = [unit_output(UNIT_STOP), *(unit_output(UNIT_SOUND + sound) for sound in range(CALL_COUNT))]
                 outputs += [unit_output(unit) for unit in (UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT) if word_of(agent, unit, choice) is not None]
@@ -7693,6 +7740,8 @@ class Simulation:
             listener.wish_met_turn = listener.wish_heard_turn
             learn_wish_word(caller, wish, listener.wish_heard_word, WISH_ADOPT)
             learn_wish_word(listener, wish, listener.wish_heard_word, WISH_ADOPT)
+            if listener.pair_heard_turn == listener.wish_heard_turn and not listener.pair_known and listener.pair_heard_thing >= 0:
+                self.accord(listener, caller, listener.pair_heard_call, list(listener.pair_heard_sounds), listener.pair_heard_thing, False, -1)  # see WISH_THING
             if not first and HEEDED_JOY > 0 and (wish != WISH_BREED or caller.can_breed):  # met late: heeded all the same
                 care = 1.0 if self._family(caller, listener) else max(0.25, self._regard_for(caller, listener))
                 caller.reward += HEEDED_JOY * SOCIAL_SCALE * self._social_intel_scale(listener, caller) * care * caller.value(TALK_VALUE)
