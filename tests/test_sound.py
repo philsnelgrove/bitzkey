@@ -1,6 +1,6 @@
 import unittest
 
-from display.Sound import GAP, LENGTH, RATE, call_sequence, call_sound, click_sound
+from display.Sound import GAP, GROWL_VOICE, LENGTH, MOO_VOICE, RATE, call_sequence, call_sound, click_sound
 
 
 class SoundTests(unittest.TestCase):
@@ -17,6 +17,19 @@ class SoundTests(unittest.TestCase):
         two = call_sequence((2, 3, 4, 2, 6, 5), RATE)  # two words of three sounds
         self.assertEqual(len(two), sum(len(call_sound(sound, RATE)) + int(GAP * RATE) for sound in (2, 3, 4, 2, 6, 5)))
         self.assertLess(len(two) / RATE, 0.5)  # both words within half a second
+
+    def test_each_species_voices_the_same_sounds_lower_in_its_own_way(self):
+        def crossings(samples):  # how often it crosses zero: lower for a lower voice
+            return sum(1 for a, b in zip(samples, samples[1:]) if a < 0 <= b)
+        for sound in range(2, 7):
+            plain, moo, growl = (call_sound(sound, RATE, voice) for voice in (0, MOO_VOICE, GROWL_VOICE))
+            self.assertEqual(len(plain), len(moo))  # the same sound, as long
+            self.assertEqual(len(plain), len(growl))
+            self.assertLessEqual(max(abs(sample) for sample in moo + growl), 1.0)
+            self.assertNotEqual(moo, growl)
+            if sound != 5:  # the croak, already low
+                self.assertLess(crossings(moo), crossings(plain))
+                self.assertNotEqual(growl, plain)  # rasped, so its crossings are many: rough, not higher
 
 
 if __name__ == "__main__":

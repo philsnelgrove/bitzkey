@@ -3810,6 +3810,23 @@ class CallTests(unittest.TestCase):
         self.assertEqual(len(learner.lexicon), 1)
         self.assertEqual(learner.lexicon[0][5], 1)
 
+    def test_voices_the_same_sounds_from_another_species_are_another_word_held_in_its_voice(self):
+        sm = simulation_module
+        world = Simulation(width=40, height=40, population=0, seed=3)
+        grazer = world._add_agent(encode_dna("grazer"), 10, 10)
+        kin = world._add_agent(encode_dna("grazer"), 11, 10)
+        predator = world._add_agent(encode_dna("predator"), 12, 10)
+        world.accord(grazer, predator, FIRST_CALL + 2, [1, -1], 6)  # a predator's word, learnt in its growl
+        self.assertEqual(len(grazer.lexicon), 1)
+        self.assertEqual(sm.voice_of(grazer.lexicon[0]), 3)
+        world.accord(grazer, kin, FIRST_CALL + 2, [1, -1], 9)  # the same sounds from its own kind: another word, no clash
+        self.assertEqual(len(grazer.lexicon), 2)
+        self.assertEqual(sm.voice_of(grazer.lexicon[1]), -1)
+        key = sm.word_key(FIRST_CALL + 2, [1, -1])
+        self.assertEqual(sm.heard_key(grazer, kin, key), key)
+        self.assertEqual(sm.heard_key(grazer, predator, key), key + sm.WORD_KEYS * 3)
+        self.assertEqual(sm.heard_key(grazer, predator, key) % sm.WORD_KEYS, key)  # said, it is in the grazer's own voice
+
     def test_the_lexicon_a_word_held_is_changed_only_by_a_friend_or_family_member_regarded_more_than_whoever_settled_it(self):
         sm = simulation_module
         world = Simulation(width=40, height=40, population=0, seed=3)

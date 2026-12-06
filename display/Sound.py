@@ -22,7 +22,10 @@ SHORTENED = 6.0  # each of the five sounds a sixth as long as it was, so a whole
 GAP = 0.012      # seconds between one sound of a call and the next
 
 _sound: pg.mixer.Sound | None = None
-_calls: dict[int, pg.mixer.Sound] = {}  # each call's sound
+_calls: dict[tuple[int, int], pg.mixer.Sound] = {}  # each voice's sound of each call
+# Each species calls with the same five sounds in its own voice: grazers as they were, omnivores lower and fuller,
+# like a moo, predators lower and rougher, like a growl. As the C++ version's.
+PLAIN_VOICE, MOO_VOICE, GROWL_VOICE = 0, 1, 2
 _drawing: list[pg.Rect] = []  # the buttons of the frame being drawn
 _shown: list[pg.Rect] = []    # and of the one last shown
 
@@ -46,7 +49,7 @@ def _sweep(start: float, end: float, share: float) -> float:
     return start * (end / start) ** share
 
 
-def call_sound(call: int, rate: int = RATE) -> list[float]:
+def call_sound(call: int, rate: int = RATE, voice: int = PLAIN_VOICE) -> list[float]:
     """A call's sound, as samples at a rate, at full loudness; none for silence. The alert, a sharp double yelp; then
     the five: a rising chirp, a low hoot, a warbling trill, a croak, and a falling whistle. Each rises in at once and
     fades to nothing so none pops, as the C++ version's."""
@@ -75,6 +78,14 @@ def call_sound(call: int, rate: int = RATE) -> list[float]:
             envelope, harmonics, rasp = min(1.0, time / 0.01) * math.exp(-2.5 * part), 0.6, 0.35
         else:  # a whistle, falling
             pitch, envelope = _sweep(2600.0, 1300.0, part), math.sin(math.pi * part)
+        if voice == MOO_VOICE:  # the same sound, low, full and swelling, as a moo
+            pitch = max(110.0, pitch * 0.4) * (1 + 0.12 * math.sin(math.pi * part))
+            envelope = math.sqrt(max(0.0, envelope))
+            harmonics, rasp = max(harmonics, 0.5) + 0.3, rasp * 0.3
+        elif voice == GROWL_VOICE:  # the same sound, low, rough and fluttering, as a growl
+            pitch = max(90.0, pitch * 0.5)
+            envelope *= 0.65 + 0.35 * math.sin(2 * math.pi * 32 * time)
+            harmonics, rasp = max(harmonics, 0.6) + 0.4, max(rasp, 0.45)
         phase += 2 * math.pi * pitch / rate
         noise = (noise * 1664525 + 1013904223) & 0xFFFFFFFF
         hiss = (noise >> 8) / (1 << 24) * 2 - 1
@@ -101,7 +112,8 @@ def start() -> None:
         rate, _, channels = pg.mixer.get_init()
         pg.mixer.set_num_channels(VOICES)
         _sound = _made(click_sound(rate), channels)
-        _calls.update({call: _made(call_sound(call, rate), channels) for call in range(SILENT + 1, len(CALLS))})
+        _calls.update({(voice, call): _made(call_sound(call, rate, voice), channels)
+                       for voice in (PLAIN_VOICE, MOO_VOICE, GROWL_VOICE) for call in range(SILENT + 1, len(CALLS))})
     except (pg.error, NotImplementedError):
         _sound = None
         _calls.clear()
@@ -110,11 +122,11 @@ def start() -> None:
 _sequences: dict = {}  # each call's sounds one after another, made once
 
 
-def call_sequence(sounds, rate: int = RATE) -> list[float]:
+def call_sequence(sounds, rate: int = RATE, voice: int = PLAIN_VOICE) -> list[float]:
     """A call's sounds, one after another with a short gap, as samples. As the C++ version's."""
     samples: list[float] = []
     for sound in sounds:
-        made = call_sound(sound, rate)
+        made = call_sound(sound, rate, voice)
         if made:
             samples += made + [0.0] * int(GAP * rate)
     return samples
@@ -126,13 +138,14 @@ def calls_heard(calls: list[tuple]) -> None:
     with equal power, so each sounds as loud wherever it comes from."""
     if not _calls:
         return
-    for sounds, loudness, pan in sorted(calls, key=lambda heard: -heard[1]):
+    for sounds, loudness, pan, *voice in sorted(calls, key=lambda heard: -heard[1]):
         sounds = (sounds,) if isinstance(sounds, int) else tuple(sounds)
-        if sounds not in _sequences and len(_sequences) < 4096:
+        key = (voice[0] if voice else PLAIN_VOICE, sounds)
+        if key not in _sequences and len(_sequences) < 4096:
             rate, _, channels = pg.mixer.get_init()
-            samples = call_sequence(sounds, rate)
-            _sequences[sounds] = _made(samples, channels) if samples else None
-        sound = _sequences.get(sounds)
+            samples = call_sequence(sounds, rate, key[0])
+            _sequences[key] = _made(samples, channels) if samples else None
+        sound = _sequences.get(key)
         if sound is None or loudness <= 0:
             continue
         channel = pg.mixer.find_channel()

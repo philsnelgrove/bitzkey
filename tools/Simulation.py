@@ -654,6 +654,34 @@ def word_key(call: int, sounds) -> int:
     return key
 
 
+# Voices (the user's design): each species says the five sounds in its own voice, so the same sounds from another
+# species are another word. A word is [call, sound, sound, thing, regard, uses] and, if heard in another species'
+# voice, that species' number (as the C++ Species: grazer 1, omnivore 2, predator 3); it says every word in its own
+# voice. A wish-word key heard from another species is the key plus WORD_KEYS times that number. As the C++ version's.
+WORD_KEYS = 180
+VOICE_NUMBER = {"grazer": 1, "omnivore": 2, "predator": 3}
+
+
+def voice_of(word) -> int:
+    """The voice a held word was heard in: -1 its holder's own species', else that species' number."""
+    return word[6] if len(word) > 6 else -1
+
+
+def heard_voice(hearer, speaker) -> int:
+    """The voice a word heard from `speaker` is held in by `hearer`."""
+    return -1 if speaker.species == hearer.species else VOICE_NUMBER.get(speaker.species, -1)
+
+
+def heard_key(hearer, caller, key: int) -> int:
+    """A wish-word key as `hearer` hears it from `caller`: in the caller's voice."""
+    return key if key < 0 or caller.species == hearer.species else key + WORD_KEYS * VOICE_NUMBER.get(caller.species, 0)
+
+
+def voiced(word: list, voice: int) -> list:
+    """A word as held, with its voice if another species'."""
+    return list(word[:6]) + ([voice] if voice >= 0 else [])
+
+
 def learn_wish_word(agent, wish: int, key: int, rate: float) -> None:
     """Its word for the wish made the surer, or, if another call, weakened and replaced once gone; one call is one
     wish's word: held for another wish it is weakened there, and not taken while held there more surely. As the C++ version's."""
@@ -3461,16 +3489,16 @@ class Simulation:
         return coined if self.take_concept(teller, coined, 1.0) else None
 
     @staticmethod
-    def take_concept(who: Bitzkey, word: list, regard: float) -> bool:
+    def take_concept(who: Bitzkey, word: list, regard: float, voice: int = -1) -> bool:
         room = Simulation.concepts_capacity(who)
         if room <= 0:
             return False
-        if any((held[0] == word[0] and held[1:3] == word[1:3]) or held[3] == word[3] for held in who.concepts):
+        if any((held[0] == word[0] and held[1:3] == word[1:3] and voice_of(held) == voice) or held[3] == word[3] for held in who.concepts):
             return False
         if len(who.concepts) >= room:  # full: it forgets the one used least
             least = min(range(len(who.concepts)), key=lambda i: who.concepts[i][5])
             del who.concepts[least]
-        who.concepts.append([word[0], word[1], word[2], word[3], float(regard), 0])
+        who.concepts.append(voiced([word[0], word[1], word[2], word[3], float(regard), 0], voice))
         return True
 
     @staticmethod
@@ -3563,8 +3591,9 @@ class Simulation:
         friendly = kin or any(known.identifier == teacher.identifier and known.regard > 0 for known in who.known)
         sounds = list(sounds)
         held, clash = -2.0, False
+        voice = heard_voice(who, teacher)  # as the teacher said it, in its voice
         for word in lexicon:
-            same_word = word[0] == call and [word[1], word[2]] == sounds
+            same_word = word[0] == call and [word[1], word[2]] == sounds and voice_of(word) == voice
             if same_word and word[3] == thing:  # as it held it: held the more surely
                 word[4] = max(word[4], regard)
                 word[5] += 1
@@ -3576,7 +3605,7 @@ class Simulation:
             if not friendly or regard <= held:
                 tally["refused"] += 1
                 return
-            lexicon[:] = [w for w in lexicon if not ((w[0] == call and [w[1], w[2]] == sounds) or w[3] == thing)]
+            lexicon[:] = [w for w in lexicon if not ((w[0] == call and [w[1], w[2]] == sounds and voice_of(w) == voice) or w[3] == thing)]
             tally["overridden"] += 1
         while len(lexicon) >= room:  # full: a name of the dead first, else the word used least, is forgotten
             if naming:
@@ -3586,7 +3615,7 @@ class Simulation:
                     continue
             least = min(range(len(lexicon)), key=lambda at: lexicon[at][5])
             del lexicon[least]
-        lexicon.append([call, sounds[0], sounds[1], thing, float(regard), 0])
+        lexicon.append(voiced([call, sounds[0], sounds[1], thing, float(regard), 0], voice))
         tally["witnessed" if witnessed else "agreed"] += 1
 
     def _witness_word(self, learner: Bitzkey, speaker: Bitzkey, call: int, sounds: list, thing: int, one: int = -1) -> None:
@@ -3612,9 +3641,9 @@ class Simulation:
             for name in names[:count]:
                 if len(child.names) >= room:
                     break
-                if any((held[0] == name[0] and held[1:3] == name[1:3]) or held[3] == name[3] for held in child.names):
+                if any((held[0] == name[0] and held[1:3] == name[1:3] and voice_of(held) == voice_of(name)) or held[3] == name[3] for held in child.names):
                     continue
-                child.names.append([name[0], name[1], name[2], name[3], float(LEXICON_FAMILY), 0])
+                child.names.append(voiced([name[0], name[1], name[2], name[3], float(LEXICON_FAMILY), 0], voice_of(name)))
                 self.name_tally[child.species]["inherited"] += 1
         if DEEDS_SIZE > 0 and LEXICON_INHERIT > 0 and parent.deeds:  # and its deed-words, alike
             deeds = sorted(parent.deeds, key=lambda w: -w[5])
@@ -3623,16 +3652,16 @@ class Simulation:
             for word in deeds[:count]:
                 if len(child.deeds) >= room:
                     break
-                if any((held[0] == word[0] and held[1:3] == word[1:3]) or held[3] == word[3] for held in child.deeds):
+                if any((held[0] == word[0] and held[1:3] == word[1:3] and voice_of(held) == voice_of(word)) or held[3] == word[3] for held in child.deeds):
                     continue
-                child.deeds.append([word[0], word[1], word[2], word[3], float(LEXICON_FAMILY), 0])
+                child.deeds.append(voiced([word[0], word[1], word[2], word[3], float(LEXICON_FAMILY), 0], voice_of(word)))
                 self.deed_tally[child.species]["inherited"] += 1
         if CONCEPTS_SIZE > 0 and LEXICON_INHERIT > 0 and parent.concepts:  # and its concept-words, alike
             ideas = sorted(parent.concepts, key=lambda w: -w[5])
             for word in ideas[:int(math.floor(LEXICON_INHERIT * len(ideas) + 0.5))]:
                 if len(child.concepts) >= self.concepts_capacity(child):
                     break
-                self.take_concept(child, word, LEXICON_FAMILY)
+                self.take_concept(child, word, LEXICON_FAMILY, voice_of(word))
         if LEXICON_SIZE <= 0 or LEXICON_INHERIT <= 0 or not parent.lexicon:
             return
         words = sorted(parent.lexicon, key=lambda w: -w[5])
@@ -3641,9 +3670,9 @@ class Simulation:
         for word in words[:count]:
             if len(child.lexicon) >= room:
                 break
-            if any((held[0] == word[0] and held[1:3] == word[1:3]) or held[3] == word[3] for held in child.lexicon):
+            if any((held[0] == word[0] and held[1:3] == word[1:3] and voice_of(held) == voice_of(word)) or held[3] == word[3] for held in child.lexicon):
                 continue
-            child.lexicon.append([word[0], word[1], word[2], word[3], float(LEXICON_FAMILY), 0])
+            child.lexicon.append(voiced([word[0], word[1], word[2], word[3], float(LEXICON_FAMILY), 0], voice_of(word)))
             self.lexicon_tally[child.species]["inherited"] += 1
 
     @staticmethod
@@ -4358,7 +4387,7 @@ class Simulation:
                         continue
                     heard[f"heard_unit_{place + 1}_sound_{unit[1] - FIRST_CALL + 1}"] = 1.0
                     for kind, words in (("thing_word", agent.lexicon), ("deed_word", agent.deeds), ("name", agent.names), ("concept_word", agent.concepts)):
-                        if any(word[0] == unit[1] and word[1] == unit[2] and word[2] == unit[3] for word in words):
+                        if any(word[0] == unit[1] and word[1] == unit[2] and word[2] == unit[3] and voice_of(word) == heard_voice(agent, caller) for word in words):
                             heard[f"heard_unit_{place + 1}_{kind}"] = 1.0
                 agent.heard_unit_count = caller.unit_count
                 if agent.order_turn != self.turn:  # its word pairs, against the ways round it has heard them (see ORDER_JOY)
@@ -5538,8 +5567,9 @@ class Simulation:
                         learn_wish_word(agent, wish, key, WISH_HABIT)  # thought though not said: kept as if said
                         key = -1  # withheld: the moment does not fit (see WISH_FIT)
                     if key >= 0 and whim(agent.identifier ^ 0x57574F52, self.turn) < WISH_SPEAK * agent.wish_sure[wish] * (0.5 + agent.feeling("sociability")):
-                        agent.call = FIRST_CALL + key // 36
-                        first_sound, second_sound = key // 6 % 6 - 1, key % 6 - 1
+                        own = key % WORD_KEYS  # said in its own voice, whoever's word it was
+                        agent.call = FIRST_CALL + own // 36
+                        first_sound, second_sound = own // 6 % 6 - 1, own % 6 - 1
                         agent.sounds = [first_sound, second_sound if first_sound >= 0 else -1]
                         word_said = True
                         agent.wish_said_turn = self.turn
@@ -6349,7 +6379,7 @@ class Simulation:
         if LEXICON_SIZE > 0 and caller is not None and caller.call >= FIRST_CALL:  # a word it holds, heard: it knows what is meant
             agent.unknown_turn, agent.unknown_deed = self.turn, caller.prior_choice  # till found among its words (for the probe)
             for word in agent.lexicon:
-                if not self.says(caller, word[0], word[1:3]):
+                if voice_of(word) != heard_voice(agent, caller) or not self.says(caller, word[0], word[1:3]):
                     continue
                 senses[MEANT_SENSE] = 1.0
                 senses[MEANT_SENSE + 1] = senses[OUTSIDE_SENSES[word[3]]]
@@ -6369,7 +6399,7 @@ class Simulation:
             agent.pair_heard_sounds = [second[2], second[3]]
             agent.pair_known = False
             for word in agent.lexicon:
-                if word[0] != second[1] or [word[1], word[2]] != [second[2], second[3]]:
+                if word[0] != second[1] or [word[1], word[2]] != [second[2], second[3]] or voice_of(word) != heard_voice(agent, caller):
                     continue
                 agent.pair_known = True
                 if agent.meant_turn == self.turn:  # its call already meant a thing to it
@@ -6387,7 +6417,7 @@ class Simulation:
                 break
         if DEEDS_SIZE > 0 and caller is not None and caller.call >= FIRST_CALL:  # a deed-word it holds, heard: the deed meant
             for word in agent.deeds:
-                if not self.says(caller, word[0], word[1:3]):
+                if voice_of(word) != heard_voice(agent, caller) or not self.says(caller, word[0], word[1:3]):
                     continue
                 senses[MEANT_DEED_SENSE + word[3]] = 1.0
                 word[5] += 1
@@ -6400,7 +6430,7 @@ class Simulation:
                 break
         if CONCEPTS_SIZE > 0 and caller is not None and caller.call >= FIRST_CALL:  # a concept-word it holds, heard (see CONCEPTS_SIZE)
             for word in agent.concepts:
-                if not self.says(caller, word[0], word[1:3]):
+                if voice_of(word) != heard_voice(agent, caller) or not self.says(caller, word[0], word[1:3]):
                     continue
                 word[5] += 1
                 agent.heard_concepts += 1
@@ -6414,11 +6444,11 @@ class Simulation:
             agent.repeat_from, agent.repeat_call, agent.repeat_sounds = caller.identifier, caller.call, list(caller.sounds)
         agent.meant_for_me = agent.meant_for_other = False
         if NAMES_SIZE > 0 and caller is not None and caller.call >= FIRST_CALL:  # a name heard: its own, or of one it knows by it
-            if self.says(caller, agent.own_call, agent.own_sounds):
+            if caller.species == agent.species and self.says(caller, agent.own_call, agent.own_sounds):  # its name is in its own voice
                 senses[NAMED_SENSE + 3] = 1.0
                 agent.called_me_turn = self.turn
             for name in agent.names:
-                if not self.says(caller, name[0], name[1:3]):
+                if voice_of(name) != heard_voice(agent, caller) or not self.says(caller, name[0], name[1:3]):
                     continue
                 senses[NAMED_SENSE] = 1.0
                 name[5] += 1
@@ -6434,7 +6464,7 @@ class Simulation:
                     agent.word_from = caller.identifier
                 break
         if WISH_WORDS > 0 and caller is not None and caller.call >= FIRST_CALL and caller is not agent:  # a wish-word it holds, heard
-            key = word_key(caller.call, caller.sounds)
+            key = heard_key(agent, caller, word_key(caller.call, caller.sounds))  # in the caller's voice
             agent.wish_recognised = False
             for wish in range(len(WISHES)):
                 if agent.wish_word[wish] != key:
@@ -7742,7 +7772,7 @@ class Simulation:
             if not (self.deeds_of(listener, caller) >> wish) & 1:
                 continue
             listener.wish_met_turn = listener.wish_heard_turn
-            learn_wish_word(caller, wish, listener.wish_heard_word, WISH_ADOPT)
+            learn_wish_word(caller, wish, listener.wish_heard_word % WORD_KEYS, WISH_ADOPT)  # in its own voice
             learn_wish_word(listener, wish, listener.wish_heard_word, WISH_ADOPT)
             if listener.pair_heard_turn == listener.wish_heard_turn and not listener.pair_known and listener.pair_heard_thing >= 0:
                 self.accord(listener, caller, listener.pair_heard_call, list(listener.pair_heard_sounds), listener.pair_heard_thing, False, -1)  # see WISH_THING
@@ -8017,7 +8047,7 @@ class Simulation:
             elif aim == CONCEPT_CUSTOM:
                 count += other.cooked_known > 0
             elif aim == CONCEPT_WORD:
-                count += any(each[3] == word[3] and each[0] == word[0] and each[1] == word[1] and each[2] == word[2] for each in other.lexicon)
+                count += any(each[3] == word[3] and each[0] == word[0] and each[1] == word[1] and each[2] == word[2] and voice_of(each) == voice_of(word) for each in other.lexicon)
         return count
 
     def _call_help_lessons(self, agent: Bitzkey) -> list[tuple]:
@@ -8655,7 +8685,7 @@ class Simulation:
                 idea_words = [w for w in (self.concept_word(agent, aim), self.concept_word(agent, self.top_value_concept(agent))) if w is not None]
                 if self._family(other, agent) or self._regard_for(other, agent) > 0:  # its words for its aim and top value (see CONCEPTS_SIZE)
                     for w in idea_words:
-                        self.take_concept(other, w, LEXICON_FAMILY if self._family(other, agent) else regard)
+                        self.take_concept(other, w, LEXICON_FAMILY if self._family(other, agent) else regard, heard_voice(other, agent))
                 if CONFIDE_WORDS:  # the words its plan and goal need, taken up as words settled are (see CONFIDE_WORDS)
                     deed_words = [list(w) for w in agent.deeds if 0 <= w[3] < len(ACTIONS) and (agent.project_deeds[w[3]] > 0 or (agent.goal_kind == GOAL_FOR_DEED and agent.goal_target == w[3]))]
                     thing_words = [list(w) for w in agent.lexicon if 0 <= w[3] < 21 and (agent.project_things[w[3]] > 0 or (agent.goal_kind == GOAL_FOR_THING and agent.goal_target == w[3]))]
@@ -10108,7 +10138,7 @@ class Simulation:
         if CONCEPTS_SIZE > 0 and (self._family(pupil, tutor) or self._regard_for(pupil, tutor) > 0):  # see CONCEPTS_SIZE
             word = self.concept_word(tutor, self.top_value_concept(tutor))
             if word is not None:
-                self.take_concept(pupil, word, LEXICON_FAMILY if self._family(pupil, tutor) else self._regard_for(pupil, tutor))
+                self.take_concept(pupil, word, LEXICON_FAMILY if self._family(pupil, tutor) else self._regard_for(pupil, tutor), heard_voice(pupil, tutor))
         if lesson == len(CRAFTS):
             pupil.archery += TUTOR_PRACTICE * ARCHERY_LEARNING * (1 - pupil.archery)  # worth part of a shot
         else:
