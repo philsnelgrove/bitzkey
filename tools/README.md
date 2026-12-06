@@ -2216,7 +2216,7 @@ Default **1**; from 0 to 1, in steps of 1.
 
 How much each call made with a wish teaches that call as its word for the wish.
 
-Default **0.05**; from 0 to 1, in steps of 0.01.
+Default **0.03**; from 0 to 1, in steps of 0.01.
 
 #### 6.59.11 Wish adopted (`WISH_ADOPT`)
 
