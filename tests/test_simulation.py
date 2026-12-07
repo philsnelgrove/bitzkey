@@ -3810,6 +3810,30 @@ class CallTests(unittest.TestCase):
         self.assertEqual(len(learner.lexicon), 1)
         self.assertEqual(learner.lexicon[0][5], 1)
 
+    def test_dialects_and_trust_another_lineage_is_felt_less_and_a_speaker_trusted_as_its_words_prove_true(self):
+        sm = simulation_module
+        world = Simulation(width=40, height=40, population=0, seed=3)
+        hearer = world._add_agent(encode_dna("grazer"), 10, 10)
+        kin = world._add_agent(encode_dna("grazer"), 11, 10)
+        far = world._add_agent(encode_dna("grazer", size=7, speed=1), 12, 10)
+        predator = world._add_agent(encode_dna("predator"), 13, 10)
+        self.assertGreater(sm.ring_difference(hearer.dna, far.dna), sm.DIALECT_DIFFERENCE)
+        self.assertFalse(sm.other_dialect(hearer, kin))
+        self.assertTrue(sm.other_dialect(hearer, far))
+        self.assertFalse(sm.other_dialect(hearer, predator))
+        self.assertAlmostEqual(sm.word_weight(hearer, kin), 1.0)
+        self.assertAlmostEqual(sm.word_weight(hearer, far), sm.DIALECT_HEED)
+        for _ in range(20):
+            sm.judge_speaker(hearer, kin.identifier, True)
+            sm.judge_speaker(hearer, far.identifier, False)
+        self.assertGreater(sm.trust_in(hearer, kin.identifier), 0.9)
+        self.assertLess(sm.trust_in(hearer, far.identifier), 0.1)
+        self.assertGreater(sm.word_weight(hearer, kin), 1.4)
+        self.assertEqual(sm.trust_in(hearer, predator.identifier), 0.5)
+        for other in range(100, 100 + 2 * sm.TRUST_SLOTS):
+            sm.judge_speaker(hearer, other, True)
+        self.assertIn(100 + 2 * sm.TRUST_SLOTS - 1, hearer.trust_who)
+
     def test_voices_the_same_sounds_from_another_species_are_another_word_held_in_its_voice(self):
         sm = simulation_module
         world = Simulation(width=40, height=40, population=0, seed=3)

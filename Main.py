@@ -1933,7 +1933,8 @@ class BitzkeyApp:
                     if unit[1] >= world.FIRST_CALL:
                         sounds += [unit[1], *(world.FIRST_CALL + sound for sound in unit[2:4] if sound >= 0)]
         voice = {"predator": Sound.GROWL_VOICE, "omnivore": Sound.MOO_VOICE}.get(agent.species, Sound.PLAIN_VOICE)
-        heard.append((tuple(sounds), loudness, max(-1.0, min(1.0, (point[0] - view.centerx) / (view.width / 2))), voice))
+        heard.append((tuple(sounds), loudness, max(-1.0, min(1.0, (point[0] - view.centerx) / (view.width / 2))), voice,
+                      agent.trait("size")))
 
     def _corpse_opacity(self, agent: Bitzkey) -> float:
         """How visible a Bitzkey is: fully while alive, then fading as its corpse decays, gone

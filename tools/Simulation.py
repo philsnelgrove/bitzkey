@@ -793,6 +793,57 @@ DEEDS_SIZE = 4
 # holding a name the hearer has for another is an order for that one. 1 for a single word. As the C++ version's.
 CALL_WORDS = 2
 MAP_BLIND = 0  # for experiments: 1 withholds the mental map senses and revisit
+# Dialects (the user's design): words are shared within a species, but each lineage speaks with its own colour, its
+# social background (the ring) heard in its voice. A word from one of its species whose ring differs from the hearer's
+# by more than DIALECT_DIFFERENCE is the same word in another dialect: felt DIALECT_HEED as much, and a wish-word
+# learnt from it learnt DIALECT_LEARN as fast. As the C++ version's.
+DIALECT_DIFFERENCE = 0.1  # twice FACTION_WIDTH: a lineage apart
+DIALECT_HEED = 0.7
+DIALECT_LEARN = 0.5
+# Trust in speakers (the user's design): each hearer keeps, for the last TRUST_SLOTS speakers whose wish-words it held,
+# how often what they said was what it took them to mean, moving TRUST_RATE of the way, from 0.5 for a stranger; words
+# from a speaker are felt 1 + TRUST_WEIGHT x (2 x trust - 1) as much. TRUST_WEIGHT 0 for none.
+TRUST_SLOTS = 6
+TRUST_RATE = 0.2
+TRUST_WEIGHT = 0.5
+
+
+def other_dialect(hearer, speaker) -> bool:
+    """Whether a speaker of the hearer's species speaks another dialect (see DIALECT_DIFFERENCE)."""
+    return speaker.species == hearer.species and ring_difference(hearer.dna, speaker.dna) > DIALECT_DIFFERENCE
+
+
+def trust_in(hearer, speaker: int) -> float:
+    """The hearer's trust in a speaker, 0.5 for one it hasn't judged."""
+    for slot, who in enumerate(hearer.trust_who):
+        if who == speaker:
+            return hearer.trust[slot]
+    return 0.5
+
+
+def judge_speaker(hearer, speaker: int, truthful: bool) -> None:
+    """The hearer judges one's word true or false; a new one takes an empty slot, else the least judged's."""
+    at = hearer.trust_who.index(speaker) if speaker in hearer.trust_who else -1
+    if at < 0:
+        at = 0
+        for slot, who in enumerate(hearer.trust_who):
+            if who < 0:
+                at = slot
+                break
+            if hearer.trust_seen[slot] < hearer.trust_seen[at]:
+                at = slot
+        hearer.trust_seen = [seen // 2 for seen in hearer.trust_seen]  # so the long gone give way in time
+        hearer.trust_who[at], hearer.trust[at], hearer.trust_seen[at] = speaker, 0.5, 0
+    hearer.trust[at] += TRUST_RATE * ((1.0 if truthful else 0.0) - hearer.trust[at])
+    hearer.trust_seen[at] = min(hearer.trust_seen[at] + 1, 1000000)
+
+
+def word_weight(hearer, speaker) -> float:
+    """How much a speaker's words are felt by a hearer: its dialect and the hearer's trust in it."""
+    dialect = DIALECT_HEED if other_dialect(hearer, speaker) else 1.0
+    return dialect * (1.0 + TRUST_WEIGHT * (2.0 * trust_in(hearer, speaker.identifier) - 1.0))
+
+
 CALL_FATIGUE = 0.5  # stamina for each sound of a call, as listed fatigue (an action is ACTION_FATIGUE)
 # Chatter (the user's design), as the C++ version's: see HOARSE, TUNE_OUT, ANNOYANCE and HUNTERS_HEAR there.
 CHATTER_FADE = 0.8
@@ -2056,6 +2107,11 @@ class Bitzkey:
     wish_heard_wish: int = -1
     wish_heard_word: int = -1
     wish_met_turn: int = -1
+    wish_heard_group: int = 0  # whose the call last heard with a wish was: 0 its dialect, 1 another dialect, 2 another species
+    # Trust in speakers (see TRUST_WEIGHT): whom, -1 none, its trust in them and how often judged; saved.
+    trust_who: list = field(default_factory=lambda: [-1] * 6)
+    trust: list = field(default_factory=lambda: [0.0] * 6)
+    trust_seen: list = field(default_factory=lambda: [0] * 6)
     wish_recognised: bool = False
     wish_said_turn: int = -1  # see WISH_THING
     pair_turn: int = -1
@@ -6466,18 +6522,25 @@ class Simulation:
         if WISH_WORDS > 0 and caller is not None and caller.call >= FIRST_CALL and caller is not agent:  # a wish-word it holds, heard
             key = heard_key(agent, caller, word_key(caller.call, caller.sounds))  # in the caller's voice
             agent.wish_recognised = False
+            weight = word_weight(agent, caller)  # its dialect and trust, felt before this word is judged
+            held = False
             for wish in range(len(WISHES)):
                 if agent.wish_word[wish] != key:
                     continue
-                senses[HEARD_WISH_SENSE + wish] = WISH_SENSE * agent.wish_sure[wish]
+                senses[HEARD_WISH_SENSE + wish] = min(1.0, WISH_SENSE * agent.wish_sure[wish] * weight)
                 agent.wish_recognised = agent.wish_recognised or wish == caller.intent
+                held = True
+            if TRUST_WEIGHT > 0 and held and caller.intent >= 0:
+                judge_speaker(agent, caller.identifier, agent.wish_recognised)
             if caller.intent >= 0:  # what it wished, to judge this one's deeds against for a while
                 agent.wish_heard_from, agent.wish_heard_turn = caller.identifier, self.turn
                 agent.wish_heard_wish, agent.wish_heard_word = caller.intent, key
+                agent.wish_heard_group = 2 if caller.species != agent.species else 1 if other_dialect(agent, caller) else 0
         if caller is not None:  # a call with its own name is for it; with a name it has for another, for that one
             agent.meant_for_me = senses[NAMED_SENSE + 3] > 0
             agent.meant_for_other = not agent.meant_for_me and agent.called_turn == self.turn
-            heed = attention(caller.chatter)  # a chatterer's words felt the less (see TUNE_OUT)
+            # a chatterer's words felt the less (see TUNE_OUT), and one of another dialect or little trusted (see TRUST_WEIGHT)
+            heed = min(1.0, attention(caller.chatter) * word_weight(agent, caller))
             senses[MEANT_SENSE] *= heed
             for deed in range(len(ACTIONS)):
                 senses[MEANT_DEED_SENSE + deed] *= heed
@@ -7773,7 +7836,7 @@ class Simulation:
                 continue
             listener.wish_met_turn = listener.wish_heard_turn
             learn_wish_word(caller, wish, listener.wish_heard_word % WORD_KEYS, WISH_ADOPT)  # in its own voice
-            learn_wish_word(listener, wish, listener.wish_heard_word, WISH_ADOPT)
+            learn_wish_word(listener, wish, listener.wish_heard_word, WISH_ADOPT * (DIALECT_LEARN if listener.wish_heard_group == 1 else 1.0))
             if listener.pair_heard_turn == listener.wish_heard_turn and not listener.pair_known and listener.pair_heard_thing >= 0:
                 self.accord(listener, caller, listener.pair_heard_call, list(listener.pair_heard_sounds), listener.pair_heard_thing, False, -1)  # see WISH_THING
             if not first and HEEDED_JOY > 0 and (wish != WISH_BREED or caller.can_breed):  # met late: heeded all the same

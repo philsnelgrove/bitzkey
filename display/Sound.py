@@ -13,6 +13,7 @@ import struct
 import pygame as pg
 
 from tools.Brain import ALERT_CALL, CALLS, FIRST_CALL, SILENT
+from tools.Genome import TRAIT_MAX
 
 RATE = 44100
 LENGTH = 0.25    # seconds
@@ -121,14 +122,38 @@ def start() -> None:
 
 _sequences: dict = {}  # each call's sounds one after another, made once
 
+# Its body size sets its pitch (the user's design): the sounds as made are a size-4 animal's; each size larger
+# PITCH_STEP semitones lower and slower, each smaller as much higher and quicker. As the C++ version's.
+PITCH_SIZE, PITCH_STEP = 4.0, 2.0
 
-def call_sequence(sounds, rate: int = RATE, voice: int = PLAIN_VOICE) -> list[float]:
-    """A call's sounds, one after another with a short gap, as samples. As the C++ version's."""
+
+def call_pitch(size: float) -> float:
+    """How much quicker than as made a caller of this size sounds: 1 at PITCH_SIZE, below 1 larger, above 1 smaller."""
+    return 2.0 ** ((PITCH_SIZE - max(0.0, min(float(TRAIT_MAX), size))) * PITCH_STEP / 12.0)
+
+
+def pitched(samples: list[float], step: float) -> list[float]:
+    """Samples read `step` at a time, between samples where it falls: higher and quicker above 1, lower below."""
+    if step == 1.0 or not samples:
+        return samples
+    out, place, last = [], 0.0, len(samples) - 1
+    while place < len(samples):
+        at = int(place)
+        between = place - at
+        out.append(samples[at] + (samples[min(at + 1, last)] - samples[at]) * between)
+        place += step
+    return out
+
+
+def call_sequence(sounds, rate: int = RATE, voice: int = PLAIN_VOICE, size: float = PITCH_SIZE) -> list[float]:
+    """A call's sounds, one after another with a short gap, as samples, pitched to the caller's size. As the C++
+    version's."""
+    step = call_pitch(size)
     samples: list[float] = []
     for sound in sounds:
         made = call_sound(sound, rate, voice)
         if made:
-            samples += made + [0.0] * int(GAP * rate)
+            samples += pitched(made, step) + [0.0] * int(GAP * rate)
     return samples
 
 
@@ -138,12 +163,14 @@ def calls_heard(calls: list[tuple]) -> None:
     with equal power, so each sounds as loud wherever it comes from."""
     if not _calls:
         return
-    for sounds, loudness, pan, *voice in sorted(calls, key=lambda heard: -heard[1]):
+    for sounds, loudness, pan, *more in sorted(calls, key=lambda heard: -heard[1]):
         sounds = (sounds,) if isinstance(sounds, int) else tuple(sounds)
-        key = (voice[0] if voice else PLAIN_VOICE, sounds)
+        voice = more[0] if more else PLAIN_VOICE
+        size = more[1] if len(more) > 1 else PITCH_SIZE
+        key = (voice, size, sounds)
         if key not in _sequences and len(_sequences) < 4096:
             rate, _, channels = pg.mixer.get_init()
-            samples = call_sequence(sounds, rate, key[0])
+            samples = call_sequence(sounds, rate, voice, size)
             _sequences[key] = _made(samples, channels) if samples else None
         sound = _sequences.get(key)
         if sound is None or loudness <= 0:

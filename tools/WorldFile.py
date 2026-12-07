@@ -310,6 +310,7 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
                        and (agent.woo_to >= 0 or agent.came_turn > agent.came_taught_turn) else None),
         "wooed_call": ([[int(v) for v in agent.wooed_call[0]], [int(v) for v in agent.wooed_call[1]]] if agent.wooed_call is not None else None),
         "wish_words": [int(v) for v in agent.wish_word], "wish_sure": [float(v) for v in agent.wish_sure],  # see WISH_WORDS
+        "trust": [[int(v) for v in agent.trust_who], [float(v) for v in agent.trust], [int(v) for v in agent.trust_seen]],  # see TRUST_WEIGHT
         "wish_heard": [agent.wish_heard_from, agent.wish_heard_turn, agent.wish_heard_wish, agent.wish_heard_word, agent.wish_met_turn,
                        int(agent.wish_recognised)],
         "wish_pair": [agent.wish_said_turn, agent.pair_turn, agent.pair_call, agent.pair_sounds[0], agent.pair_sounds[1], agent.pair_thing,
@@ -557,6 +558,10 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
         words, sure = record["wish_words"], record["wish_sure"]
         for wish in range(min(len(agent.wish_word), len(words), len(sure))):
             agent.wish_word[wish], agent.wish_sure[wish] = int(words[wish]), float(sure[wish])
+    trust = record.get("trust")  # see TRUST_WEIGHT
+    if trust is not None and len(trust) >= 3:
+        for slot in range(min(len(agent.trust_who), len(trust[0]), len(trust[1]), len(trust[2]))):
+            agent.trust_who[slot], agent.trust[slot], agent.trust_seen[slot] = int(trust[0][slot]), float(trust[1][slot]), int(trust[2][slot])
     heard = record.get("wish_heard")
     if heard is not None and len(heard) >= 6:
         (agent.wish_heard_from, agent.wish_heard_turn, agent.wish_heard_wish, agent.wish_heard_word,

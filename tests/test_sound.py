@@ -31,6 +31,16 @@ class SoundTests(unittest.TestCase):
                 self.assertLess(crossings(moo), crossings(plain))
                 self.assertNotEqual(growl, plain)  # rasped, so its crossings are many: rough, not higher
 
+    def test_a_larger_caller_sounds_lower_and_a_smaller_higher(self):
+        from display.Sound import call_pitch, call_sequence
+        self.assertEqual(call_pitch(4), 1.0)  # the sounds as made are a size-4 animal's
+        self.assertLess(call_pitch(7), 1.0)
+        self.assertGreater(call_pitch(0), 1.0)
+        middle, large, small = (call_sequence((3,), RATE, 0, size) for size in (4, 7, 0))
+        self.assertGreater(len(large), len(middle))  # lower, so slower
+        self.assertLess(len(small), len(middle))
+        self.assertLessEqual(max(abs(sample) for sample in large + small), 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
