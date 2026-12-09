@@ -53,6 +53,7 @@ MAP_ZOOM_MAX = 12.0   # the closest the map zooms in, times its whole-map size
 # the caller, the louder: CALL_VOLUME the loudest, from the largest, zoomed in all the way. As the C++ version's.
 CALL_HEARING_ZOOM = 4.0
 CALL_VOLUME = 0.35
+CALL_LOUDNESS = (0.08, 0.3, 1.0, 1.4)  # a call heard from the map, by its volume: whisper, speak, shout, scream
 DRAG_THRESHOLD = 5    # design pixels a press must move on the map to draw a marquee rather than click
 RETICLE_PULSE_MS = 2000  # a selected Bitzkey's sights swell to twice their size and back this often, paused or not
 TRAIL_OPACITY = 0.5   # how faintly a Bitzkey shows on each cell it passed through this turn
@@ -1922,7 +1923,10 @@ class BitzkeyApp:
         """A call it made this turn, to be heard at that loudness from that side of the view."""
         if not agent.alive or agent.call == world.SILENT or agent.call_turn != self.simulation.turn:
             return
-        loudness = CALL_VOLUME * (0.3 + 0.7 * nearness) * (0.25 + 0.75 * agent.physique("size"))
+        # How loud it called (see VOLUME): a whisper barely heard, speech soft, a shout as calls always were, a scream
+        # louder; and said to one alone, beside it, as speech. As the C++ version's.
+        volume = 0.25 if agent.spoke_alone else CALL_LOUDNESS[max(0, min(3, agent.volume))] if world.VOLUME > 0 else 1.0
+        loudness = volume * CALL_VOLUME * (0.3 + 0.7 * nearness) * (0.25 + 0.75 * agent.physique("size"))
         sounds = [agent.call]  # its sounds in order: its first word, its second, its message's units
         if agent.call >= world.FIRST_CALL:
             sounds += [world.FIRST_CALL + sound for sound in agent.sounds if sound >= 0]

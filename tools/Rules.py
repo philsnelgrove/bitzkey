@@ -496,6 +496,8 @@ _TABLE: dict[str, list[tuple]] = {
         ("DIALECT_LEARN", "Dialect learning", "how fast a wish-word is learnt from one of another dialect, against its own dialect's", 0.0, 1.0, 0.05),
         ("TRUST_RATE", "Trust rate", "how far each word judged moves a hearer's trust in its speaker: true when it holds the word for the wish the speaker had, false when for another", 0.0, 1.0, 0.05),
         ("TRUST_WEIGHT", "Trust weight", "how much more a trusted speaker's words are felt, and less a mistrusted one's; 0 for none", 0.0, 1.0, 0.05),
+        ("VOLUME", "Volume", "1: each call is whispered (heard by none but the caller, costing nothing, a word still kept by habit), spoken (heard by those beside it) or shouted (by all in reach, hunters too), as its brain learns to choose, or screamed unbidden in fear or pain; 0: every call shouted", 0.0, 1.0, 1.0),
+        ("SPEAK_REACH", "Speaking reach", "steps a spoken call carries (see Volume): 1, only to those beside the caller", 1, 5, 1),
         ("WISH_HABIT", "Wish habit", "how much each call made with a wish teaches that call as its word for the wish", 0.0, 1.0, 0.01),
         ("WISH_ADOPT", "Wish adopted", "how much a wish met teaches the call as the word for it, to the caller and to the hearer who met it", 0.0, 1.0, 0.05),
         ("WISH_THING", "Wish and thing", "the chance, times its sociability, that one saying its word for a wish while pointing at a thing it has a word for says that word after it, as a second word; a hearer that knows it senses the thing meant, and a hearer meeting the wish takes up the caller's word for the thing; 0 for none", 0.0, 2.0, 0.05),

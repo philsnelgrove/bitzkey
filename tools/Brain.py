@@ -100,6 +100,15 @@ def unit_output(unit: int) -> int:
     return MESSAGE_UNIT + unit
 
 
+# Volume (the user's design): last of all its outputs, how it values whispering its call (heard by none but itself),
+# speaking it (heard by those beside it) or shouting it (by all in reach, hunters listening). A scream is not chosen:
+# it comes unbidden, crying out in fear or pain (see VOLUME in Simulation). As the C++ version's.
+WHISPER, SPEAK, SHOUT, SCREAM = 0, 1, 2, 3
+VOLUME_OUTPUTS = ("volume_whisper", "volume_speak", "volume_shout")
+VOLUME_CHOICES = len(VOLUME_OUTPUTS)
+VOLUME_OUTPUT = MESSAGE_UNIT + UNIT_CHOICES
+
+
 def word2_output(place: int, sound: int) -> int:
     """The output valuing, at a second word's `place` (0..2), stopping (sound -1) or a sound 0..4."""
     return SECOND_WORD + place * SOUND_CHOICES + 1 + sound
@@ -116,7 +125,8 @@ def point_output(point: int) -> int:
 # what it foresees, then a call's later sounds, then what it foresees of the outside, then its wishes of its hearers.
 OUTPUTS = (ACTIONS + CALLS + tuple(f"memory_gate_{neuron}" for neuron in range(1, MEMORY_NEURONS + 1))
            + tuple(f"memory_value_{neuron}" for neuron in range(1, MEMORY_NEURONS + 1)) + FORESEEN + LATER_SOUNDS
-           + OUTSIDE_FORESEEN + WISHES + POINTS + ATTENDS + ("point_one", "point_self") + SECOND_WORD_OUTPUTS + UNIT_OUTPUTS)
+           + OUTSIDE_FORESEEN + WISHES + POINTS + ATTENDS + ("point_one", "point_self") + SECOND_WORD_OUTPUTS + UNIT_OUTPUTS
+           + VOLUME_OUTPUTS)
 
 
 def sound_output(place: int, sound: int) -> int:
@@ -128,7 +138,7 @@ def later_sound(output: int) -> bool:
     """Whether an output values a second or third sound (not stopping): a new brain holds back from them as from calling."""
     return ((MORE_SOUNDS <= output < OUTSIDE and (output - MORE_SOUNDS) % SOUND_CHOICES != 0)
             or (SECOND_WORD <= output < MESSAGE_UNIT and (output - SECOND_WORD) % SOUND_CHOICES != 0)  # and a second word's
-            or MESSAGE_UNIT < output < len(OUTPUTS))  # and a message's units
+            or MESSAGE_UNIT < output < VOLUME_OUTPUT)  # and a message's units
 
 
 def call_output(call: int) -> int:
@@ -366,6 +376,8 @@ def fresh_bias(output: int) -> float:
     open; else nothing. An output a brain from an older version never had starts so. As the C++ version's."""
     if later_sound(output):
         return -CALL_RELUCTANCE
+    if output in (VOLUME_OUTPUT + WHISPER, VOLUME_OUTPUT + SPEAK):
+        return -CALL_RELUCTANCE  # new, it shouts as all once did
     if MEMORY_GATES <= output < MEMORY_VALUES:
         return -MEMORY_PERSISTENCE
     return 0.0
@@ -585,6 +597,8 @@ class Brain:
         for output in range(MORE_SOUNDS, len(OUTPUTS)):
             if later_sound(output):
                 brain.output_biases[output] -= CALL_RELUCTANCE  # and as much below stopping, each sound more
+            if output in (VOLUME_OUTPUT + WHISPER, VOLUME_OUTPUT + SPEAK):
+                brain.output_biases[output] -= CALL_RELUCTANCE  # shouting, as all once did
         brain.output_biases[MEMORY_GATES:MEMORY_VALUES] -= MEMORY_PERSISTENCE
         brain.scale_values()  # valuing as it would whole
         return brain

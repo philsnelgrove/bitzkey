@@ -23,7 +23,8 @@ import tools.Brain as brain_rules  # its rules, as they now stand
 from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FIRST_CALL, MAX_SOUNDS, sound_output, FORESEEN, FORESIGHT, MEMORY_GATES, MEMORY_NEURONS, OUTPUTS, SENSES, SILENT, Brain, BrainBatch, call_output,
                          OUTSIDE, OUTSIDE_FORESEEN, OUTSIDE_SENSES, VOICE_SENSES, utterance_sense, WISH, WISHES, HEARD_WISH_SENSE, WISH_BREED, WISH_ATTACK_THAT, WISH_FEED, WISH_DEFEND, WISH_BUILD, WISH_FLEE, OUTSIDE_THINGS, POINT, POINTED_SENSE, GOAL_SENSE, GOAL_NEED_SENSE, GOAL_DESIRE_SENSE, GOAL_THING_SENSE, GOAL_ONE_SENSE, GOAL_DEED_SENSE, MEANT_SENSE, NAMED_SENSE, MEANT_DEED_SENSE, utterance2_sense, word2_output, ATTEND, ATTEND_YES, ATTEND_NO, POINT_ONE, POINT_ONE_THING, POINT_SELF, POINT_SELF_THING, point_output,
                          choice_odds, depth_for, gene_senses, imagined_call, imagining, make_senses, memory_after, width_for,
-                         MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense)
+                         MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense,
+                         VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM)
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
                           inherit_mind,
                           ring_difference, social_difference, social_word, BODY_MUTATION_CHANCE, COLD_TOLERANCE,
@@ -452,6 +453,11 @@ ALARM_REACH = 6        # an alarmed animal knows where the hunter is within this
 # Calls (Brain.py): one carries this many steps times a half and its caller's size (a share of its range), at least
 # one, and costs its caller this much hunger, as any call does, the alert among them.
 CALL_REACH = 16
+# Volume (the user's design): 1, each call whispered (heard by none but itself, costing nothing, a word whispered still
+# kept by habit), spoken (SPEAK_REACH steps, to those beside it) or shouted (its full reach, hunters among the hearers),
+# as its brain chooses, or screamed, unbidden, crying out in fear or pain. 0: all shouted. As the C++ version's.
+VOLUME = 1.0
+SPEAK_REACH = 1
 CALL_COST = 0.0  # hunger for each sound of a call: two sounds cost twice as much as one (0.3 until 3.214)
 CALL_EFFORT = 0.05  # each call taught this much less for its effort, felt not paid; as the C++ version's
 # Learning a word (the user's idea, the action learn): one spoken to alone may say the sounds back to the speaker,
@@ -1745,7 +1751,11 @@ def babble_urge(agent: Bitzkey) -> float:
 
 
 def call_reach(caller: Bitzkey) -> int:
-    """How many steps its calls carry (Call reach)."""
+    """How many steps its calls carry (Call reach): none but itself for a whisper, those beside it for speech (see VOLUME)."""
+    if VOLUME > 0 and caller.volume == WHISPER:
+        return 0
+    if VOLUME > 0 and caller.volume == SPEAK:
+        return max(1, SPEAK_REACH)
     return min(MAX_CALL_REACH, max(1, round(CALL_REACH * (0.5 + caller.physique("size")))))
 
 
@@ -2258,6 +2268,8 @@ class Bitzkey:
     attending: int = -1  # whom it turned its attention to, and the turn (see ATTENTION)
     attend_turn: int = -1
     attend_choice: int = -1  # whether it chose to attend as it last could, ATTEND_YES or ATTEND_NO, -1 none
+    volume: int = SHOUT  # how loud its last call was (see VOLUME)
+    volume_choice: int = -1  # the volume its brain chose for it, to be taught; -1 none (screamed, or no call)
     habits: list[tuple] = field(default_factory=list)  # its last calls (see CALL_HABIT): (senses a byte each, the call by sounds)
     habit_pull: float = 0.0  # how well its last call kept to its habits, beyond chance, -1..1
     call_pleasure: float = 0.0  # the pleasures of its call since it last chose (an alert heeded, being understood)
@@ -4397,6 +4409,8 @@ class Simulation:
                     addressed = other
                 continue
             reach = call_reach(other)
+            if reach < 1:  # whispered (see VOLUME)
+                continue
             away = abs(other.x - agent.x) + abs(other.y - agent.y)
             if away > reach:
                 continue
@@ -4482,6 +4496,8 @@ class Simulation:
             if other.species != agent.species:
                 continue
             reach = call_reach(other)
+            if reach < 1:  # whispered (see VOLUME)
+                continue
             away = abs(other.x - agent.x) + abs(other.y - agent.y)
             if away > reach:
                 continue
@@ -5557,8 +5573,10 @@ class Simulation:
                              and previous_call >= FIRST_CALL and choice != ACTIONS.index("flee")
                              and not (agent.understood_count > 0 and agent.understood_sum > 0))
                 repeated = False
+                cried_out = instinct_called = False  # a scream, crying out or moved by instinct afraid or hurt (see VOLUME)
                 if CUES and (situation.get("panic") or agent.struck_turn >= self.turn - 1):
                     forced, agent.call_kind = cue_cry(agent), 1
+                    cried_out = True
                 elif ACTIONS[choice] == "address" and situation.get("retry_to") is not None and agent.word_call >= FIRST_CALL:
                     forced = agent.word_call  # its word again, as it said it
                     agent.sounds = list(agent.word_sounds)
@@ -5614,6 +5632,7 @@ class Simulation:
                                 best = output
                         if best is not None:
                             agent.call = best - len(ACTIONS)
+                            instinct_called = True
                 # Its word for what it wishes (see WISH_WORDS): calling, it may say that, as sure as it is of it.
                 word_said = False
                 if WISH_WORDS > 0 and WISH_SPEAK > 0 and INTENT > 0 and forced < 0 and agent.call >= FIRST_CALL:
@@ -5673,6 +5692,20 @@ class Simulation:
                     situation["answers"][1] = learn_by.identifier
                 elif agent.call >= FIRST_CALL and situation["heard_from"] is not None and situation["heard_from"] is not agent:
                     situation["answers"][1] = situation["heard_from"].identifier
+                # How loud (see VOLUME): crying out, or moved by instinct afraid or struck, it screams; else its brain chooses.
+                agent.volume, agent.volume_choice = SHOUT, -1
+                if VOLUME > 0 and agent.call >= ALERT_CALL:
+                    afraid_or_hurt = bool(situation.get("panic")) or agent.struck_turn >= self.turn - 1
+                    if cried_out or (instinct_called and afraid_or_hurt):
+                        agent.volume = SCREAM
+                    else:
+                        roll, picked = whim(agent.identifier ^ 0x564F4C55, self.turn), VOLUME_OUTPUT + SHOUT
+                        for output, chance in choice_odds(calls_valued, [VOLUME_OUTPUT + volume for volume in range(VOLUME_CHOICES)], CALL_TEMPERATURE).items():
+                            roll -= chance
+                            picked = output
+                            if roll < 0:
+                                break
+                        agent.volume = agent.volume_choice = picked - VOLUME_OUTPUT
                 agent.last_call, agent.last_sounds = agent.call, list(agent.sounds)
                 agent.last_call2, agent.last_sounds2 = agent.call2, list(agent.sounds2)
                 agent.call_turn = self.turn
@@ -7683,7 +7716,10 @@ class Simulation:
 
     @staticmethod
     def _call_cost(agent: Bitzkey) -> float:
-        """The hunger its last call's sounds cost (the alert one), as hunger weighs in its wellbeing. As the C++ version's."""
+        """The hunger its last call's sounds cost (the alert one), as hunger weighs in its wellbeing; a whisper costs nothing.
+        As the C++ version's."""
+        if VOLUME > 0 and agent.volume == WHISPER:
+            return 0.0
         sounds = 1 if agent.last_call >= ALERT_CALL else 0
         if agent.last_call >= FIRST_CALL:
             sounds += sum(sound >= 0 for sound in agent.last_sounds)
@@ -8279,6 +8315,8 @@ class Simulation:
             if ATTEND_LEARNING > 0 and agent.attend_choice in (ATTEND_YES, ATTEND_NO):  # whether it attended, by the turn
                 calls[row].append((agent.last_senses, ATTEND + agent.attend_choice, target,
                                    rate * ATTEND_LEARNING * self.willing_to_learn(agent)))
+            if VOLUME > 0 and agent.last_call >= ALERT_CALL and 0 <= agent.volume_choice < VOLUME_CHOICES:  # how loud, as its call
+                calls[row].append((agent.last_senses, VOLUME_OUTPUT + agent.volume_choice, call_target, rate))
             weight = lesson_weight(agent.last_choice, outcome)
             senses[row], actions[row], targets[row] = agent.last_senses, agent.last_choice, target
             rates[row] = rate * weight

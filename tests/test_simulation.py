@@ -1657,7 +1657,7 @@ class NewTraitTests(unittest.TestCase):
     def test_outside_foresight_learns_how_near_it_will_next_sense_a_hunter_prey_and_meat(self):
         from tools.Brain import OUTPUTS, OUTSIDE, OUTSIDE_SENSES, later_sound
         self.assertEqual(OUTPUTS[OUTSIDE:OUTSIDE + 3], ("foresee_threat", "foresee_prey", "foresee_carrion"))
-        self.assertEqual(len(OUTPUTS[OUTSIDE:]), 21 + 12 + 21 + 2 + 2 + 18 + 10)  # then the twelve wishes, then pointing, then attention, then pointing at one
+        self.assertEqual(len(OUTPUTS[OUTSIDE:]), 21 + 12 + 21 + 2 + 2 + 18 + 10 + 3)  # then the twelve wishes, then pointing, then attention, then pointing at one
         self.assertFalse(later_sound(OUTSIDE))
         self.assertTrue(later_sound(OUTSIDE - 1))
         grazer = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
@@ -1725,11 +1725,12 @@ class NewTraitTests(unittest.TestCase):
     def test_pointing_a_caller_points_at_an_outside_thing_and_its_hearers_read_the_finger(self):
         from tools.Brain import OUTPUTS, OUTSIDE_SENSES, POINT, SENSES
         self.assertEqual(OUTPUTS[POINT], "point_threat")
-        self.assertEqual(OUTPUTS[-33], "point_comfort")
-        self.assertEqual(OUTPUTS[-32:-28], ("attend", "ignore", "point_one", "point_self"))  # and pointing at one animal, or itself
-        self.assertEqual(OUTPUTS[-1 - 10], "sixth_call_5")  # then a second word's sounds
-        self.assertEqual(OUTPUTS[-1], "unit_concept_word")  # then a message's units
-        self.assertEqual(len(OUTPUTS), POINT + len(OUTSIDE_SENSES) + 4 + 18 + 10)
+        self.assertEqual(OUTPUTS[-36], "point_comfort")
+        self.assertEqual(OUTPUTS[-35:-31], ("attend", "ignore", "point_one", "point_self"))  # and pointing at one animal, or itself
+        self.assertEqual(OUTPUTS[-1 - 13], "sixth_call_5")  # then a second word's sounds
+        self.assertEqual(OUTPUTS[-4], "unit_concept_word")  # then a message's units
+        self.assertEqual(OUTPUTS[-3:], ("volume_whisper", "volume_speak", "volume_shout"))  # then its volume (see VOLUME)
+        self.assertEqual(len(OUTPUTS), POINT + len(OUTSIDE_SENSES) + 4 + 18 + 10 + 3)
         self.assertEqual(SENSES[-319:-313], ("pointed", "pointed_closeness", "attending", "sees_pointing", "watched", "addressed"))
         dull = self.simulation._add_agent(encode_dna("grazer", sociability=1, intellect=1), 1, 1)
         keen = self.simulation._add_agent(encode_dna("grazer", sociability=7, intellect=7), 8, 8)
@@ -4391,6 +4392,42 @@ class CallTests(unittest.TestCase):
         self.assertLess(heard["heard_call_3_south"], 0)  # and from the north
         small.call_turn = stranger.call_turn = world.turn - 2  # an old call is no longer heard
         self.assertEqual(dict(zip(SENSES, world._sense(near)[0]))["heard_call_3"], 0.0)
+
+    def test_volume_a_whisper_is_heard_by_none_speech_by_those_beside_a_shout_by_all_in_reach_hunters_too(self):
+        from tools.Brain import FIRST_CALL, SCREAM, SHOUT, SPEAK, VOLUME_OUTPUT, WHISPER, later_sound
+        world = Simulation(width=40, height=40, population=0, seed=3)
+        caller = world._add_agent(encode_dna("grazer", size=7), 10, 10)  # large: its call carries far
+        beside = world._add_agent(encode_dna("grazer"), 11, 10)
+        two_off = world._add_agent(encode_dna("grazer"), 12, 10)
+        hunter = world._add_agent(encode_dna("predator", sight=0), 10, 19)
+        self.assertGreaterEqual(simulation_module.call_reach(caller), 9)
+        world._index_cells()
+        self.assertIsNone(world._sense(hunter)[2].get("quarry"))  # out of its sight
+        caller.call, caller.sounds, caller.call_turn = FIRST_CALL, [-1, -1], world.turn - 1
+
+        def hears(one):
+            return dict(zip(SENSES, world._sense(one)[0]))["heard_call_1"] > 0
+        for volume in (SHOUT, SCREAM):
+            caller.volume = volume
+            self.assertTrue(hears(beside) and hears(two_off))
+            self.assertIs(world._sense(hunter)[2].get("quarry"), caller)  # heard, it draws the hunter
+        caller.volume = SPEAK
+        self.assertEqual(simulation_module.call_reach(caller), simulation_module.SPEAK_REACH)
+        self.assertTrue(hears(beside))
+        self.assertFalse(hears(two_off))
+        self.assertIsNone(world._sense(hunter)[2].get("quarry"))
+        caller.volume = WHISPER
+        self.assertEqual(simulation_module.call_reach(caller), 0)
+        self.assertFalse(hears(beside) or hears(caller))  # muttered to itself
+        self.assertIsNone(world._sense(hunter)[2].get("quarry"))
+        caller.last_call = FIRST_CALL
+        self.assertEqual(Simulation._call_cost(caller), 0.0)  # a whisper costs nothing
+        caller.volume = SHOUT
+        self.assertGreater(Simulation._call_cost(caller), 0.0)
+        self.assertFalse(later_sound(VOLUME_OUTPUT + SHOUT))
+        brain = Brain.random(random.Random(5), 2, 40)  # a new brain shouts, as all once did, before it learns otherwise
+        self.assertGreater(brain.output_biases[VOLUME_OUTPUT + SHOUT], brain.output_biases[VOLUME_OUTPUT + WHISPER])
+        self.assertGreater(brain.output_biases[VOLUME_OUTPUT + SHOUT], brain.output_biases[VOLUME_OUTPUT + SPEAK])
 
     def test_every_animal_that_thinks_calls_or_keeps_silent_and_a_world_keeps_its_calls(self):
         from tools.Brain import CALLS, FIRST_CALL, SILENT

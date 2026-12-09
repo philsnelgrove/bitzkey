@@ -46,7 +46,7 @@ import numpy as np
 
 from tools import Rules
 from tools import Simulation as world
-from tools.Brain import ACTIONS, INPUT_SIZE, MAX_WIDTH, MEMORY_NEURONS, OUTPUTS, OUTSIDE_SENSES, SENSES, VALUE_SCALE, Brain, fresh_bias
+from tools.Brain import ACTIONS, INPUT_SIZE, MAX_WIDTH, MEMORY_NEURONS, OUTPUTS, OUTSIDE_SENSES, SENSES, VALUE_SCALE, Brain, fresh_bias, SHOUT
 from tools.Genome import GENOME_VERSION, TEMPERAMENT, convert_v3
 from tools.Insights import DeathTally
 from tools.Simulation import GEAR_KINDS
@@ -348,6 +348,8 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
            if agent.pointed_turn >= 0 else {}),
         **({"attend": [agent.attending, agent.attend_turn, agent.attend_choice]}
            if agent.attend_turn >= 0 or agent.attend_choice >= 0 else {}),
+        **({"volume": [agent.volume, agent.volume_choice, 0]}  # see VOLUME; the C++ version keeps how it voiced its call third
+           if agent.volume != SHOUT or agent.volume_choice >= 0 else {}),
         # each [column, row, last, then for each season: seen, food, danger, comfort]
         "places": [[place.column, place.row, place.last,
                     *(value for quarter in range(4) for value in (place.seen[quarter], float(place.food[quarter]),
@@ -753,6 +755,8 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
     if "pointed" in record:  # the finger it last read, and how surprised by that thing it then was
         by, thing, turn, off = record["pointed"]
         agent.pointed_by, agent.pointed_thing, agent.pointed_turn, agent.pointed_off = int(by), int(thing), int(turn), float(off)
+    if "volume" in record:  # how loud its last call was, and the choice to be taught (see VOLUME)
+        agent.volume, agent.volume_choice = int(record["volume"][0]), int(record["volume"][1])
     if "attend" in record:  # whom it attends to and since when, and whether it chose to, to be taught
         agent.attending, agent.attend_turn, agent.attend_choice = (int(value) for value in record["attend"])
     if "echo_of" in record:
