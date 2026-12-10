@@ -1,4 +1,5 @@
-"""The colour graph popup: every Bitzkey alive over time, stacked in its own colour.
+"""The colour graph popup: every animal alive over time, stacked in its own colour (plants left out;
+each other species may be hidden or shown with the toggles above the chart).
 
 Each bar is a moment in the run; each Bitzkey alive then is a slice of it in its exact ring or
 dot colour, stacked by species and, within a species, sorted so similar colours flow together, or
@@ -47,6 +48,7 @@ SPECIES_WORDS = {name: (255 - r) << 24 | (255 - g) << 16 | (255 - b) << 8 for na
 # the bottom (for the home temperature, hottest at the bottom).
 CLIMATE_SORTS = ("temperature", "heat tolerance", "cold tolerance")
 SORTS = ("colour", *MIND_TRAITS, *SOCIAL_TRAITS, *BODY_TRAITS[1:], *CLIMATE_SORTS)
+TOGGLED = ("grazer", "omnivore", "predator")  # the species the graph may hide; plants it never shows
 YEAR_LABEL_SPACING = 56  # design pixels the year labels on the timeline keep apart, at least
 MENU_ROW = 18  # design pixels per item of the sort menu: small enough for every trait to fit
 
@@ -98,14 +100,14 @@ def trait_of(dna: int, trait: str) -> int:
 
 def build_bars(simulation: Simulation, part: str, chart: pg.Rect, first: int = 0,
                last: int | None = None, sort: str = "colour", height_zoom: float = 1.0,
-               floor: float = 0.0) -> tuple[list[Bar], float]:
+               floor: float = 0.0, shown: tuple[str, ...] = ("grazer", "omnivore", "predator")) -> tuple[list[Bar], float]:
     """Lay out one bar per stretch of turns from `first` to `last` (by default the whole run),
     each stacking the Bitzkeys alive at its end; the bar holding the present shows it exactly.
     Within a species they are sorted by colour, or by the trait `sort` names and then colour; a
     trait sorts only the living, the dead being remembered by their colour alone, beneath them.
     Zoomed into the height, the chart shows `1 / height_zoom` of it, from `floor` (a share of the
     top) up; slices beyond it lie outside the chart. Returns the bars and the population the
-    chart tops at, unzoomed."""
+    chart tops at, unzoomed. Only the species `shown` are stacked: never plants, by default."""
     last = simulation.turn if last is None else last
     turns = last - first + 1
     count = max(1, min(chart.width // BAR_PIXELS, turns))
@@ -113,24 +115,25 @@ def build_bars(simulation: Simulation, part: str, chart: pg.Rect, first: int = 0
     present = tuple(agent.identifier for agent in simulation.living)
     alive = set(present)
     lineage = simulation.lineage
-    moments = []
-    for index in range(count):
-        start, end = first + index * turns // count, first + (index + 1) * turns // count - 1
-        members = present if start <= now <= end else simulation.census.at(end)
-        moments.append((end, members, start > now))
-    peak = nice_ceiling(max(len(members) for _, members, _ in moments))
-    unit = chart.height * height_zoom / peak
-    base = chart.bottom + floor * height_zoom * chart.height  # where none would stand
-
     keys: dict[int, tuple] = {}
 
-    def order(identifier: int) -> tuple:  # by species, plants at the bottom, then by the sort
+    def order(identifier: int) -> tuple:  # by species, then by the sort
         if identifier not in keys:
             dna = lineage[identifier]
             trait = 0 if sort == "colour" else trait_of(dna, sort) if identifier in alive else -1
             keys[identifier] = (SPECIES.index(decode_body(dna)["species"]), trait, colour_order(colour_of(dna, part)),
                                 word_of(dna, part), identifier)
         return keys[identifier]
+
+    showing = {SPECIES.index(species) for species in shown if species != "plant"}  # the graph is of the animals
+    moments = []
+    for index in range(count):
+        start, end = first + index * turns // count, first + (index + 1) * turns // count - 1
+        members = present if start <= now <= end else simulation.census.at(end)
+        moments.append((end, [identifier for identifier in members if order(identifier)[0] in showing], start > now))
+    peak = nice_ceiling(max(len(members) for _, members, _ in moments))
+    unit = chart.height * height_zoom / peak
+    base = chart.bottom + floor * height_zoom * chart.height  # where none would stand
 
     bars = []
     for index, (end, members, future) in enumerate(moments):
@@ -202,6 +205,7 @@ class ColourGraph:
         self.part = "ring"
         self.sort = "colour"
         self.menu_open = False  # the sort menu
+        self.shown = ["grazer", "omnivore", "predator"]  # the species shown; plants never, the others till hidden
         self.selection: set[int] = set()
         self.view: tuple[int, int] | None = None  # the turns shown when zoomed in; None shows the run
         self.pinned = False  # the zoomed view reaches the latest turn, and keeps up with it as the run goes on
@@ -335,7 +339,7 @@ class ColourGraph:
         width, height = self._size
         panel = pg.Rect(0, 0, min(UI(940), width - UI(60)), min(UI(620), height - UI(90)))
         panel.center = (width // 2, height // 2)
-        chart = pg.Rect(panel.left + UI(64), panel.top + UI(92), panel.width - UI(92), panel.height - UI(196))
+        chart = pg.Rect(panel.left + UI(64), panel.top + UI(106), panel.width - UI(92), panel.height - UI(210))
         timeline = pg.Rect(chart.left, chart.bottom + UI(4), chart.width, UI(24))
         buttons = {}
         right = panel.right - UI(24)
@@ -348,6 +352,8 @@ class ColourGraph:
             right -= UI(width + 8)
         # At the bottom right, on the line of help: the catalog, to look through.
         buttons["open"] = pg.Rect(panel.right - UI(24) - UI(130), panel.bottom - UI(33), UI(130), UI(26))
+        for index, species in enumerate(TOGGLED):  # above the chart: each species shown or hidden
+            buttons[f"show_{species}"] = pg.Rect(chart.left + UI(52) + index * UI(118 + 8), panel.top + UI(76), UI(118), UI(22))
         return {"panel": panel, "chart": chart, "timeline": timeline, **buttons}
 
     def _bottom_buttons(self) -> list[tuple[str, int]]:
@@ -404,6 +410,10 @@ class ColourGraph:
             for action in ("copy", "save", "map", "catalog", "renew", "open"):
                 if action in layout and layout[action].collidepoint(event.pos):
                     return action
+            for species in TOGGLED:
+                if layout[f"show_{species}"].collidepoint(event.pos):  # a species hidden, or shown again
+                    self.shown = [kind for kind in TOGGLED if (kind in self.shown) != (kind == species)]
+                    return None
             if layout["sort"].collidepoint(event.pos):
                 self.menu_open = True
             elif layout["clear"].collidepoint(event.pos):
@@ -457,6 +467,7 @@ class ColourGraph:
             pg.draw.rect(screen, (44, 57, 52), layout[name], border_radius=UI(4))
             draw_label(screen, self.font, text, (220, 229, 211), layout[name])
         self._draw_sort_button(screen, layout["sort"])
+        self._draw_species_toggles(screen, layout)
         if note:
             message = self.small.render(note, True, (238, 183, 110))
             screen.blit(message, message.get_rect(topright=(panel.right - UI(24), panel.top + UI(58))))
@@ -464,11 +475,11 @@ class ColourGraph:
         first, last = self.window()
         key = (simulation.turn, len(simulation.census.snapshots), len(simulation.agents),
                simulation.deaths, self.part, chart.size, chart.topleft, self._selection_version, first, last,
-               id(simulation), self.sort, self.height_zoom, self.floor)
+               id(simulation), self.sort, self.height_zoom, self.floor, tuple(self.shown))
         if key != self._key:
             self._key = key
             self._bars, self._peak = build_bars(simulation, self.part, chart, first, last, self.sort,
-                                                self.height_zoom, self.floor)
+                                                self.height_zoom, self.floor, tuple(self.shown))
             self._places = {}
             for bar in self._bars:
                 for identifier, top, bottom in bar.slices:
@@ -529,6 +540,21 @@ class ColourGraph:
         screen.blit(label, label.get_rect(midleft=(button.left + UI(10), button.centery)))
         x, y = button.right - UI(14), button.centery
         pg.draw.polygon(screen, (220, 229, 211), [(x - UI(5), y - UI(2)), (x + UI(5), y - UI(2)), (x, y + UI(4))])
+
+    def _draw_species_toggles(self, screen: pg.Surface, layout: dict[str, pg.Rect]) -> None:
+        """SHOW, then a toggle for each species but plants: lit while shown, dark while hidden."""
+        first = layout[f"show_{TOGGLED[0]}"]
+        label = self.small.render("SHOW", True, (144, 170, 151))
+        screen.blit(label, label.get_rect(midright=(first.left - UI(8), first.centery)))
+        icon = self.small.get_height()
+        for species in TOGGLED:
+            toggle, shown = layout[f"show_{species}"], species in self.shown
+            ink = (220, 229, 211) if shown else (106, 120, 110)
+            pg.draw.rect(screen, (44, 57, 52) if shown else (24, 31, 30), toggle, border_radius=UI(4))
+            pg.draw.rect(screen, (131, 205, 143) if shown else (64, 78, 70), toggle, 1, border_radius=UI(4))
+            draw_icon(screen, species, (toggle.left + UI(6) + icon // 2, toggle.centery), icon * 0.42, ink)
+            name = self.small.render(f"{species.upper()}S", True, ink)
+            screen.blit(name, name.get_rect(midleft=(toggle.left + UI(12) + icon, toggle.centery)))
 
     def _draw_menu(self, screen: pg.Surface) -> None:
         items = self.menu_items()

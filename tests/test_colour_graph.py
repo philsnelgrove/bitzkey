@@ -39,7 +39,7 @@ class BuildBarsTests(unittest.TestCase):
         bars, _ = build_bars(self.simulation, "ring", CHART)
 
         self.assertEqual(sorted(identifier for identifier, _, _ in bars[-1].slices),
-                         sorted(agent.identifier for agent in self.simulation.living))
+                         sorted(agent.identifier for agent in self.simulation.living if agent.species != "plant"))  # the animals
         self.assertEqual(bars[-1].turn, self.simulation.turn)
 
     def test_bars_span_the_chart_and_stack_one_slice_per_bitzkey(self):
@@ -253,6 +253,16 @@ class SpeciesBandTests(unittest.TestCase):
         graph._now = 500
         self.assertEqual(graph.window(), held)
 
+    def test_a_species_toggle_hides_it_and_shows_it_again(self):
+        graph = ColourGraph()
+        graph._size = (1200, 820)
+        self.assertEqual(graph.shown, ["grazer", "omnivore", "predator"])  # every animal at first, never plants
+        toggle = graph.layout()["show_grazer"]
+        graph.handle(pg.event.Event(pg.MOUSEBUTTONDOWN, button=1, pos=toggle.center))
+        self.assertEqual(graph.shown, ["omnivore", "predator"])
+        graph.handle(pg.event.Event(pg.MOUSEBUTTONDOWN, button=1, pos=toggle.center))
+        self.assertEqual(graph.shown, ["grazer", "omnivore", "predator"])
+
     def test_bars_stack_by_species_and_the_dead_drop_out_of_the_selection(self):
         from tools.Genome import encode_dna
         simulation = Simulation(width=20, height=20, population=0, seed=1)
@@ -261,7 +271,10 @@ class SpeciesBandTests(unittest.TestCase):
         chart = pg.Rect(0, 0, 200, 100)
         bars, _ = build_bars(simulation, "ring", chart)
         stacked = [decode_body(simulation.lineage[identifier])["species"] for identifier, _, _ in bars[-1].slices]
-        self.assertEqual(stacked, ["plant", "grazer", "grazer", "omnivore", "predator"])  # from the bottom up
+        self.assertEqual(stacked, ["grazer", "grazer", "omnivore", "predator"])  # from the bottom up, plants left out
+        bars, _ = build_bars(simulation, "ring", chart, shown=("omnivore", "predator"))  # grazers hidden
+        self.assertEqual([decode_body(simulation.lineage[identifier])["species"] for identifier, _, _ in bars[-1].slices],
+                         ["omnivore", "predator"])
 
         graph = ColourGraph()
         graph.select({agent.identifier for agent in agents})
