@@ -350,6 +350,15 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
            if agent.attend_turn >= 0 or agent.attend_choice >= 0 else {}),
         **({"volume": [agent.volume, agent.volume_choice, 0]}  # see VOLUME; the C++ version keeps how it voiced its call third
            if agent.volume != SHOUT or agent.volume_choice >= 0 else {}),
+        # The self-model (see SELF_FORESIGHT): its agency, surprise felt and foreseen, its guesses of itself and another,
+        # its focus and schema; and what it foresaw with nothing pictured (the C++ version keeps another option's first).
+        **({"self": [float(agent.agency), float(agent.surprised_u), float(agent.unsure), agent.own_guess, agent.other_target,
+                     agent.other_guess, agent.focus, agent.focus_turn, agent.prior_focus, agent.schema_turn,
+                     *(float(value) for value in agent.schema)]}
+           if (agent.focus_turn >= 0 or agent.schema_turn >= 0 or agent.own_guess >= 0 or agent.other_target >= 0
+               or agent.agency != 0 or agent.surprised_u != 0 or agent.unsure != 0) else {}),
+        **({"self_expected": [None, [float(value) for value in agent.expected_plain]]}
+           if agent.expected is not None and agent.expected_plain is not None else {}),
         # each [column, row, last, then for each season: seen, food, danger, comfort]
         "places": [[place.column, place.row, place.last,
                     *(value for quarter in range(4) for value in (place.seen[quarter], float(place.food[quarter]),
@@ -755,6 +764,14 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
     if "pointed" in record:  # the finger it last read, and how surprised by that thing it then was
         by, thing, turn, off = record["pointed"]
         agent.pointed_by, agent.pointed_thing, agent.pointed_turn, agent.pointed_off = int(by), int(thing), int(turn), float(off)
+    if "self" in record:  # see SELF_FORESIGHT
+        kept = record["self"]
+        agent.agency, agent.surprised_u, agent.unsure = float(kept[0]), float(kept[1]), float(kept[2])
+        agent.own_guess, agent.other_target, agent.other_guess = int(kept[3]), int(kept[4]), int(kept[5])
+        agent.focus, agent.focus_turn, agent.prior_focus, agent.schema_turn = int(kept[6]), int(kept[7]), int(kept[8]), int(kept[9])
+        agent.schema = [float(value) for value in kept[10:14]]
+    if "self_expected" in record:
+        agent.expected_plain = [float(value) for value in record["self_expected"][1]]
     if "volume" in record:  # how loud its last call was, and the choice to be taught (see VOLUME)
         agent.volume, agent.volume_choice = int(record["volume"][0]), int(record["volume"][1])
     if "attend" in record:  # whom it attends to and since when, and whether it chose to, to be taught

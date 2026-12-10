@@ -215,7 +215,7 @@ class BrainTests(unittest.TestCase):
         self.assertLess(changes[1], changes[0] - 0.1)
 
     def test_there_are_236_senses(self):
-        self.assertEqual(INPUT_SIZE, 563)
+        self.assertEqual(INPUT_SIZE, 570)
 
     def test_a_childs_brain_is_made_exactly_as_the_cpp_version_makes_it_from_the_same_seed(self):
         rng = random.Random(7)
@@ -224,9 +224,9 @@ class BrainTests(unittest.TestCase):
         # As bitzkey_cpp's Brain::inherit makes them, to the last bit.
         self.assertEqual([float(child.layers[0][0][3][11]), float(child.layers[0][0][44][89]), float(child.layers[1][1][20]),
                           float(child.layers[2][0][5][7]), float(child.output_weights[23][44]), float(child.output_biases[3])],
-                         [-0.11139691435838762, -0.072857512082473375, 0.00061456420522710913, 0.17289056522033802,
-                          -0.0003756134768145199, 1.7237818701572828e-05])  # the output layer held in hundredths; re-pinned for 219 outputs
-        self.assertEqual(rng.random(), 0.91652601257612043)  # one draw of the world's for the child
+                         [0.05065842725026502, -0.11293678632327049, 0.011197630294223744, -0.1788061178555746,
+                          0.00018753373789142473, -0.001477023924385928])  # the output layer held in hundredths; re-pinned for 242 outputs, 570 inputs
+        self.assertEqual(rng.random(), 0.9704501300145771)  # one draw of the world's for the child
 
     def test_a_childs_brain_is_its_parents_nudged_by_normal_mutations_of_the_mutations_size(self):
         rng = random.Random(5)

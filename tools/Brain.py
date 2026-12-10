@@ -107,6 +107,26 @@ WHISPER, SPEAK, SHOUT, SCREAM = 0, 1, 2, 3
 VOLUME_OUTPUTS = ("volume_whisper", "volume_speak", "volume_shout")
 VOLUME_CHOICES = len(VOLUME_OUTPUTS)
 VOLUME_OUTPUT = MESSAGE_UNIT + UNIT_CHOICES
+# The self-model (the user's milestone): last of all its outputs, what a brain foresees of itself and of another, each
+# taught by what then came (see SELF_FORESIGHT in Simulation): its own choice this turn as the bits of its number; how
+# surprised it will be by what comes of it, 0..1; the choice of the nearest it knows in its sight; where to turn its
+# focus, one of four kinds of thing (see FOCUS_DIM); and its focus as it models it (an attention schema). As the C++ version's.
+OWN_CHOICE_OUTPUTS = tuple(f"own_choice_{bit}" for bit in range(1, 8))
+OTHER_CHOICE_OUTPUTS = tuple(f"other_choice_{bit}" for bit in range(1, 8))
+FOCUS_NAMES = ("danger", "food", "company", "things")
+FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY, FOCUS_THINGS = range(4)
+FOCUS_KINDS = len(FOCUS_NAMES)
+OWN_CHOICE = VOLUME_OUTPUT + VOLUME_CHOICES
+UNSURE_OUTPUT = OWN_CHOICE + 7
+OTHER_CHOICE = UNSURE_OUTPUT + 1
+FOCUS = OTHER_CHOICE + 7
+SCHEMA = FOCUS + FOCUS_KINDS
+# Which kind of thing each outside thing is, for its focus (see FOCUS_DIM): threat and foe danger; prey, carrion, kill,
+# grass, plant and the food piles food; mate, herd, parent, known, elder and standout company; the rest things. As the
+# C++ version's FOCUS_OF.
+FOCUS_OF = (FOCUS_DANGER, FOCUS_FOOD, FOCUS_FOOD, FOCUS_FOOD, FOCUS_FOOD, FOCUS_FOOD, FOCUS_COMPANY, FOCUS_COMPANY,
+            FOCUS_COMPANY, FOCUS_COMPANY, FOCUS_COMPANY, FOCUS_DANGER, FOCUS_COMPANY, FOCUS_FOOD, FOCUS_FOOD, FOCUS_THINGS,
+            FOCUS_THINGS, FOCUS_THINGS, FOCUS_THINGS, FOCUS_THINGS, FOCUS_THINGS)
 
 
 def word2_output(place: int, sound: int) -> int:
@@ -126,7 +146,8 @@ def point_output(point: int) -> int:
 OUTPUTS = (ACTIONS + CALLS + tuple(f"memory_gate_{neuron}" for neuron in range(1, MEMORY_NEURONS + 1))
            + tuple(f"memory_value_{neuron}" for neuron in range(1, MEMORY_NEURONS + 1)) + FORESEEN + LATER_SOUNDS
            + OUTSIDE_FORESEEN + WISHES + POINTS + ATTENDS + ("point_one", "point_self") + SECOND_WORD_OUTPUTS + UNIT_OUTPUTS
-           + VOLUME_OUTPUTS)
+           + VOLUME_OUTPUTS + OWN_CHOICE_OUTPUTS + ("foresee_surprise",) + OTHER_CHOICE_OUTPUTS
+           + tuple(f"focus_{kind}" for kind in FOCUS_NAMES) + tuple(f"schema_{kind}" for kind in FOCUS_NAMES))
 
 
 def sound_output(place: int, sound: int) -> int:
@@ -269,9 +290,16 @@ SENSES = (
     # A wish-word it holds, heard (see WISH_WORDS): for each wish, how surely the call heard is the one it would say itself
     # for that wish; what it would mean by it, which another may not. As the C++ version's.
     *(f"heard_{wish}" for wish in WISHES),
+    # The self-model (see SELF_FORESIGHT): its agency, how much better its deed pictured foresaw what came than nothing
+    # pictured, -1..1 (see AGENCY); how surprised it was last turn and how surprised it foresaw it would be, 0..1 (see
+    # CERTAINTY_TRUST); and its attention schema's last foresight of its focus, one for each kind (see FOCUS_DIM).
+    # As the C++ version's.
+    "agency", "surprised", "unsure",
+    *(f"schema_{kind}_sensed" for kind in ("danger", "food", "company", "things")),
 )
 INPUT_SIZE = len(SENSES)
 HEARD_WISH_SENSE = SENSES.index("heard_wish_near")
+AGENCY_SENSE = SENSES.index("agency")  # then "surprised", "unsure" and the schema's four (see SELF_FORESIGHT)
 MEMORY_SENSE = SENSES.index("memory_1")  # the first sense of what the memory held
 IMAGINED_SENSE = SENSES.index("imagined_1")
 UTTERANCE_SENSE = SENSES.index("heard_first_1")
@@ -321,7 +349,7 @@ SIGNED_SENSES = frozenset(("goal_east", "goal_south", "plan_east", "plan_south",
                            *(f"map_{kind}_{way}" for kind in ("food", "danger", "comfort") for way in ("east", "south")),
                            "known_regard", "known_east", "known_south", "caller_regard", "elder_east", "elder_south",
                            "own_land_east", "own_land_south", "war_standing", "standout_east", "standout_south", "land_owner_regard", "named_regard", "goal_one_regard",
-                           *(f"imagined_{bit}" for bit in range(1, IMAGINED_BITS + 1))))
+                           *(f"imagined_{bit}" for bit in range(1, IMAGINED_BITS + 1)), "agency"))
 # Senses that are mostly nothing, an event or a thing near, carried or worn, read as 0..2: off, they push nothing and
 # teach nothing, where read as -1 each was a steady push that, over dozens of them, jammed neurons; on, they count as
 # the centred senses do. Those off for 70% of the animals of every species, 135,000 turns into a world (2026-11-10).

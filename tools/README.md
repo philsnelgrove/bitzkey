@@ -4,7 +4,7 @@ Bitzkeys began as an arena of sorts.  It was a test to see who would be the last
 So, we started implementing rules... some of them are natural laws, and some of them are instinct.  The goal of these rules was to bring balance to the world.  The first such rules nerfed omnivores by buffing the food gathering of grazers and predators.
 The coming years brought numerous tweaks, balances and special case considerations.  What follows below, is a complete list of every rule and it's definition.  These are all configurable in the sim client.
 
-There are 661 rules in 13 sections. Each gives its default, the range it may be set within and the step it moves by. Rules declared together in the code, because they shape one behaviour, are listed as numbered subsections of the first of them; where such a rule sits in another section, the connection is noted beneath it.
+There are 667 rules in 13 sections. Each gives its default, the range it may be set within and the step it moves by. Rules declared together in the code, because they shape one behaviour, are listed as numbered subsections of the first of them; where such a rule sits in another section, the connection is noted beneath it.
 
 ## Contents
 
@@ -13,7 +13,7 @@ There are 661 rules in 13 sections. Each gives its default, the range it may be 
 3. [Breeding](#3-breeding) (33 rules)
 4. [Feelings](#4-feelings) (26 rules)
 5. [Society](#5-society) (30 rules)
-6. [Mind](#6-mind) (277 rules)
+6. [Mind](#6-mind) (283 rules)
 7. [Fighting](#7-fighting) (147 rules)
 8. [Territory](#8-territory) (12 rules)
 9. [Herding](#9-herding) (9 rules)
@@ -1396,17 +1396,41 @@ How much less each call is taught for the effort of making it, beside being unde
 
 Default **0.05**; from 0 to 2, in steps of 0.05.
 
-#### 6.26.2 Volume (`VOLUME`)
+#### 6.26.2 Agency (`AGENCY`)
 
-1: each call is whispered (heard by none but the caller, costing nothing, a word still kept by habit), spoken (heard by those beside it) or shouted (by all in reach, hunters too), as its brain learns to choose, or screamed unbidden in fear or pain; 0: every call shouted.
+How fast, as a share of its foresight learning, a brain learns what its next turn would bring with nothing of its own pictured, what the world does anyway; above 0 it senses its agency, how much better picturing its own deed foresaw what came; 0 stops both.
 
-Default **1**; from 0 to 1, in steps of 1.
+Default **1**; from 0 to 2, in steps of 0.05.
 
-#### 6.26.3 Speaking reach (`SPEAK_REACH`)
+#### 6.26.3 Self-foresight (`SELF_FORESIGHT`)
 
-Steps a spoken call carries (see Volume): 1, only to those beside the caller.
+How fast, as a share of its foresight learning, a brain learns to foresee itself: the choice it will in the end make, how surprised it will be, and its own focus (its attention schema); 0 stops it.
 
-Default **1**; from 1 to 5, in steps of 1.
+Default **1**; from 0 to 2, in steps of 0.05.
+
+#### 6.26.4 Inner voice (`INNER_VOICE`)
+
+How loud a whisper is to the one who whispered it, heard next turn as from beside it, in its own voice and with no other mark of whose it is, unless it hears another's call; 0 hears none.
+
+Default **0.5**; from 0 to 1, in steps of 0.05.
+
+#### 6.26.5 Certainty trust (`CERTAINTY_TRUST`)
+
+How much less what it imagines sways its choice the more surprised it foresees it will be: its imagining scaled by 1 less this times that foreseen surprise; 0 trusts its imagining always.
+
+Default **0.5**; from 0 to 1, in steps of 0.05.
+
+#### 6.26.6 Other-foresight (`OTHER_FORESIGHT`)
+
+How fast, as a share of its foresight learning, a brain learns to foresee the choice of the nearest it knows in its sight; 0 stops it.
+
+Default **1**; from 0 to 2, in steps of 0.05.
+
+#### 6.26.7 Focus (`FOCUS_DIM`)
+
+How much dimmer an animal senses the kinds of thing about it it did not turn its focus to (danger, food, company, things), its focus chosen by its brain as its actions are; 0 sees all alike, and no focus is chosen.
+
+Default **0.25**; from 0 to 1, in steps of 0.05.
 
 ### 6.27 Learn gain (`LEARN_GAIN`)
 
@@ -2302,271 +2326,283 @@ How much more a trusted speaker's words are felt, and less a mistrusted one's; 0
 
 Default **0.5**; from 0 to 1, in steps of 0.05.
 
-### 6.64 Pointing (`POINTING`)
+### 6.64 Volume (`VOLUME`)
+
+1: each call is whispered (heard by none but the caller, costing nothing, a word still kept by habit), spoken (heard by those beside it) or shouted (by all in reach, hunters too), as its brain learns to choose, or screamed unbidden in fear or pain; 0: every call shouted.
+
+Default **1**; from 0 to 1, in steps of 1.
+
+#### 6.64.1 Speaking reach (`SPEAK_REACH`)
+
+Steps a spoken call carries (see Volume): 1, only to those beside the caller.
+
+Default **1**; from 1 to 5, in steps of 1.
+
+### 6.65 Pointing (`POINTING`)
 
 How much a caller learns what to point at as it calls: those who hear it sense how close the thing it points at is to them, not what it is, and each thing is valued by how much less surprised by it they then were, as a share of its learning; 0 for none.
 
 Default **1**; from 0 to 2, in steps of 0.05.
 
-#### 6.64.1 Understood (`UNDERSTOOD`)
+#### 6.65.1 Understood (`UNDERSTOOD`)
 
 How much a call is taught by how much less surprised by the thing its caller pointed at its hearers then were, so sounds that tell what is pointed at are favoured; 0 for none.
 
 Default **4**; from 0 to 20, in steps of 0.5.
 
-### 6.65 Attention (`ATTENTION`)
+### 6.66 Attention (`ATTENTION`)
 
 A finger is seen in two steps: hearing a call, or seeing one point, an animal chooses whether to attend to that one, and only the turn after, attending, sees its finger; while it attends, its sight of all else outside is dimmed by this share; 0 for no price.
 
 Default **0.5**; from 0 to 1, in steps of 0.05.
 
-#### 6.65.1 Attend learning (`ATTEND_LEARNING`)
+#### 6.66.1 Attend learning (`ATTEND_LEARNING`)
 
 How much an animal learns whether to attend to a caller or one pointing, by what came of its turn, as a share of its learning; 0 for none.
 
 Default **1**; from 0 to 2, in steps of 0.05.
 
-### 6.66 Attend curiosity (`ATTEND_CURIOSITY`)
+### 6.67 Attend curiosity (`ATTEND_CURIOSITY`)
 
 How much curiosity leans an animal to attend to a caller or one pointing: the most curious lean to attend by this much, the least to ignore; 0 for none.
 
 Default **0.1**; from 0 to 1, in steps of 0.01.
 
-#### 6.66.1 Shown learning (`SHOWN_LEARNING`)
+#### 6.67.1 Shown learning (`SHOWN_LEARNING`)
 
 How much an attending animal learns of the thing it was shown, as a share of its foresight's learning; this and whether to attend are learnt the more the more sociable and clever it is; 0 for none.
 
 Default **1**; from 0 to 5, in steps of 0.1.
 
-#### 6.66.2 Watched repeat (`WATCHED_REPEAT`)
+#### 6.67.2 Watched repeat (`WATCHED_REPEAT`)
 
 A caller that knows it is attended to repeats its call and point until none watches, one is less surprised by the thing, or it flees or cries out; 0 for off.
 
 Default **1**; from 0 to 1, in steps of 1.
 
-### 6.67 Arena things (`ARENA_THINGS`)
+### 6.68 Arena things (`ARENA_THINGS`)
 
 For experiments: animals sense only this many of the outside things, grass, plant and herd first, then hunter, then the rest; the others as none; 0 for all.
 
 Default **0**; from 0 to 21, in steps of 1.
 
-#### 6.67.1 Arena blind (`ARENA_BLIND`)
+#### 6.68.1 Arena blind (`ARENA_BLIND`)
 
 For experiments: chance an animal that heard a call senses none of the outside things that turn, so the call is all it has to go by; 0 for off.
 
 Default **0**; from 0 to 1, in steps of 0.05.
 
-#### 6.67.2 Arena payoff (`ARENA_PAYOFF`)
+#### 6.68.2 Arena payoff (`ARENA_PAYOFF`)
 
 For experiments: how a blinded listener's turn went against what it expected is taught to the call it heard, this much, whole, not weighed by care or empathy; 0 for off.
 
 Default **0**; from 0 to 20, in steps of 0.5.
 
-### 6.68 Habituation (`HABITUATION`)
+### 6.69 Habituation (`HABITUATION`)
 
 How much an animal gets used to things: each outside thing is sensed by how much nearer it is than it has lately been, this much, and by its plain nearness for the rest; 0 for off.
 
 Default **0.8**; from 0 to 1, in steps of 0.05.
 
-#### 6.68.1 Habituation rate (`HABITUATION_RATE`)
+#### 6.69.1 Habituation rate (`HABITUATION_RATE`)
 
 How fast an animal gets used to what is about it: the share of the way its sense of how near each thing has lately been moves each turn.
 
 Default **0.1**; from 0 to 1, in steps of 0.01.
 
-### 6.69 Harm after calling (`CALL_HARM`)
+### 6.70 Harm after calling (`CALL_HARM`)
 
 Struck soon after it called, an animal's call is taught the harm, this far below nothing, against what it sensed as it called; whether calling draws hunters is left to them; 0 for none.
 
 Default **1**; from 0 to 10, in steps of 0.1.
 
-#### 6.69.1 Harm after calling: turns (`CALL_HARM_TURNS`)
+#### 6.70.1 Harm after calling: turns (`CALL_HARM_TURNS`)
 
 How many turns after calling a strike still teaches the call its harm.
 
 Default **5**; from 1 to 20, in steps of 1.
 
-### 6.70 Cues (`CUES`)
+### 6.71 Cues (`CUES`)
 
 1: each action has a cue, one of the five sounds, first by chance and then taken on from others seen calling as they act; pain and panic cry out; by its intellect an animal voices its cue by instinct or chooses its call; 0: calls by the brain alone.
 
 Default **0**; from 0 to 1, in steps of 1.
 
-#### 6.70.1 Cue urge (`CUE_URGE`)
+#### 6.71.1 Cue urge (`CUE_URGE`)
 
 With cues, the chance that an animal acting by instinct voices the cue of what it does, rather than keep silent.
 
 Default **0.3**; from 0 to 1, in steps of 0.05.
 
-#### 6.70.2 Cue favour (`CUE_FAVOUR`)
+#### 6.71.2 Cue favour (`CUE_FAVOUR`)
 
 With cues, how much more an animal choosing its call values the cue of what it does.
 
 Default **0.05**; from 0 to 1, in steps of 0.01.
 
-#### 6.70.3 Cue sociability (`CUE_SOCIABILITY`)
+#### 6.71.3 Cue sociability (`CUE_SOCIABILITY`)
 
 With cues, how much more an animal choosing its call values the cue of what it does, times its sociability less a half: the sociable lean to voicing it, the solitary to not.
 
 Default **0.1**; from 0 to 1, in steps of 0.01.
 
-#### 6.70.4 Cue copying (`CUE_COPY`)
+#### 6.71.4 Cue copying (`CUE_COPY`)
 
 With cues, the chance that one who hears and sees another of its kind call as it acts takes that sound as its own cue for that action.
 
 Default **0.1**; from 0 to 1, in steps of 0.01.
 
-#### 6.70.5 Cry drift (`CRY_DRIFT`)
+#### 6.71.5 Cry drift (`CRY_DRIFT`)
 
 With cues, the chance that a newborn's cry of pain and panic is another sound than its mother's.
 
 Default **0.02**; from 0 to 1, in steps of 0.01.
 
-### 6.71 Naming (`NAMING`)
+### 6.72 Naming (`NAMING`)
 
 How much an itch to tell, built by surprise (what it senses from afar against what it foresaw, with its herd near), lifts every sound alike over silence, times its intelligence and a half plus its sociability; which sound, and what it comes to mean, is left to it; 0 for none.
 
 Default **1**; from 0 to 5, in steps of 0.1.
 
-#### 6.71.1 Naming itch kept (`NAMING_KEEP`)
+#### 6.72.1 Naming itch kept (`NAMING_KEEP`)
 
 With naming, how much of its itch to tell an animal keeps from one turn to the next.
 
 Default **0.8**; from 0 to 0.99, in steps of 0.01.
 
-#### 6.71.2 Naming relief (`NAMING_RELIEF`)
+#### 6.72.2 Naming relief (`NAMING_RELIEF`)
 
 With naming, how much more a call is taught when one who heard it is then less surprised than it was, the itch passing.
 
 Default **1**; from 0 to 5, in steps of 0.1.
 
-### 6.72 Alerts (`ALERTS`)
+### 6.73 Alerts (`ALERTS`)
 
 1: a grazer seeing a hunter, or a hunter a fresh kill, may alert its herd to it; 0: no alert, only the five calls.
 
 Default **0**; from 0 to 1, in steps of 1.
 
-### 6.73 Copy in own senses (`COPY_OWN_SENSES`)
+### 6.74 Copy in own senses (`COPY_OWN_SENSES`)
 
 1: a child or a reader of body language learns a heard call where it was itself; 0: where the caller was.
 
 Default **1**; from 0 to 1, in steps of 1.
 
-### 6.74 Memory steps (`MEMORY_STEPS`)
+### 6.75 Memory steps (`MEMORY_STEPS`)
 
 Choices back a lesson's error reaches the memory gates that wrote what the brain read; 0: memory is only as born.
 
 Default **1**; from 0 to 4, in steps of 1.
 
-#### 6.74.1 Memory learning (`MEMORY_LEARNING`)
+#### 6.75.1 Memory learning (`MEMORY_LEARNING`)
 
 How fast memory gates learn, times the brain's learning rate.
 
 Default **1**; from 0 to 5, in steps of 0.05.
 
-### 6.75 Map places (`MAP_PLACES`)
+### 6.76 Map places (`MAP_PLACES`)
 
 Places an animal's mental map holds, the one visited longest ago forgotten for a new one; 0: no map.
 
 Default **16**; from 0 to 32, in steps of 1.
 
-#### 6.75.1 Map learning (`MAP_LEARNING`)
+#### 6.76.1 Map learning (`MAP_LEARNING`)
 
 How far each visit moves what an animal remembers of a place in that season toward what it finds.
 
 Default **0.2**; from 0 to 1, in steps of 0.05.
 
-### 6.76 Acquaintances (`ACQUAINTANCES`)
+### 6.77 Acquaintances (`ACQUAINTANCES`)
 
 Others an animal remembers by what they did to it, the one it dealt with longest ago forgotten for a new one; 0: none.
 
 Default **8**; from 0 to 16, in steps of 1.
 
-#### 6.76.1 Regard learning (`REGARD_LEARNING`)
+#### 6.77.1 Regard learning (`REGARD_LEARNING`)
 
 How far each deed moves an animal's regard for the doer toward the deed's worth.
 
 Default **0.3**; from 0 to 1, in steps of 0.05.
 
-### 6.77 Inherited regard (`INHERITED_REGARD`)
+### 6.78 Inherited regard (`INHERITED_REGARD`)
 
 Share of how one holds a child's parents, regard and reputation, it holds the child at until it judges it by its own deeds.
 
 Default **0.5**; from 0 to 1, in steps of 0.05.
 
-### 6.78 Shared bond (`SHARED_BOND`)
+### 6.79 Shared bond (`SHARED_BOND`)
 
 How much shared moments, a fire enjoyed together or a herd-mate defended, move regard, as a share of a deed's weight; 0 for none.
 
 Default **0.2**; from 0 to 1, in steps of 0.05.
 
-### 6.79 Skill comfort (`SKILL_COMFORT`)
+### 6.80 Skill comfort (`SKILL_COMFORT`)
 
 Ease near one it holds skilled, more if curious; 0 for none.
 
 Default **0.5**; from 0 to 2, in steps of 0.05.
 
-#### 6.79.1 Watch learning (`WATCH_LEARNING`)
+#### 6.80.1 Watch learning (`WATCH_LEARNING`)
 
 Chance that a craft seen done by one of its kind it holds no foe is learnt from the watching, and share of a shot's lesson a hit seen with a bow teaches; 0 for none.
 
 Default **0.25**; from 0 to 1, in steps of 0.01.
 
-### 6.80 Tutor joy (`TUTOR_JOY`)
+### 6.81 Tutor joy (`TUTOR_JOY`)
 
 Joy of giving one of its kind a lesson in a craft or skill, the more for the empathetic.
 
 Default **0.5**; from 0 to 5, in steps of 0.05.
 
-#### 6.80.1 Tutored practice (`TUTOR_PRACTICE`)
+#### 6.81.1 Tutored practice (`TUTOR_PRACTICE`)
 
 Share of a try, or of a shot's lesson, that a lesson from a tutor is worth.
 
 Default **0.5**; from 0 to 1, in steps of 0.05.
 
-### 6.81 Child call learning (`CHILD_CALL_LEARNING`)
+### 6.82 Child call learning (`CHILD_CALL_LEARNING`)
 
 Share of its own learning a child that hears its parent call learns to make that call where the parent made it, and, hearing it, what the parent then did; 0 for none.
 
 Default **1**; from 0 to 2, in steps of 0.05.
 
-### 6.82 Body language (`BODY_LANGUAGE`)
+### 6.83 Body language (`BODY_LANGUAGE`)
 
 Chance, for each point of its intellect, that one who sees the caller of its kind it hears understands what it meant: it learns to make that call where the caller made it, and, hearing it, what the caller then did, and what the caller pointed at; 0 for none.
 
 Default **0.6**; from 0 to 1, in steps of 0.01.
 
-#### 6.82.1 Elder comfort (`ELDER_COMFORT`)
+#### 6.83.1 Elder comfort (`ELDER_COMFORT`)
 
 Gladness at staying near the elder who taught it, more if trusting; 0 for none.
 
 Default **0.5**; from 0 to 2, in steps of 0.05.
 
-#### 6.82.2 Elder reach (`ELDER_REACH`)
+#### 6.83.2 Elder reach (`ELDER_REACH`)
 
 Steps from the elder who taught it within which a student is glad of it.
 
 Default **3**; from 0 to 20, in steps of 1.
 
-#### 6.82.3 Follow safety (`FOLLOW_SAFETY`)
+#### 6.83.3 Follow safety (`FOLLOW_SAFETY`)
 
 Share of its dread spared, and felt as relief, with a friend or one it holds skilled close by; 0 for none.
 
 Default **0.5**; from 0 to 1, in steps of 0.05.
 
-#### 6.82.4 Follow reach (`FOLLOW_REACH`)
+#### 6.83.4 Follow reach (`FOLLOW_REACH`)
 
 Steps within which a friend or one it holds skilled eases its dread.
 
 Default **2**; from 0 to 20, in steps of 1.
 
-### 6.83 Diary entries (`DIARY_ENTRIES`)
+### 6.84 Diary entries (`DIARY_ENTRIES`)
 
 Most vivid experiences an animal keeps and re-learns from, one each turn, the faintest forgotten for a more vivid one; 0: none.
 
 Default **8**; from 0 to 32, in steps of 1.
 
-#### 6.83.1 Diary fading (`DIARY_FADING`)
+#### 6.84.1 Diary fading (`DIARY_FADING`)
 
 How much of a diary entry's vividness is left after each turn.
 

@@ -1657,7 +1657,7 @@ class NewTraitTests(unittest.TestCase):
     def test_outside_foresight_learns_how_near_it_will_next_sense_a_hunter_prey_and_meat(self):
         from tools.Brain import OUTPUTS, OUTSIDE, OUTSIDE_SENSES, later_sound
         self.assertEqual(OUTPUTS[OUTSIDE:OUTSIDE + 3], ("foresee_threat", "foresee_prey", "foresee_carrion"))
-        self.assertEqual(len(OUTPUTS[OUTSIDE:]), 21 + 12 + 21 + 2 + 2 + 18 + 10 + 3)  # then the twelve wishes, then pointing, then attention, then pointing at one
+        self.assertEqual(len(OUTPUTS[OUTSIDE:]), 21 + 12 + 21 + 2 + 2 + 18 + 10 + 3 + 7 + 1 + 7 + 4 + 4)  # then the twelve wishes, pointing, attention, pointing at one, volume and the self-model
         self.assertFalse(later_sound(OUTSIDE))
         self.assertTrue(later_sound(OUTSIDE - 1))
         grazer = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
@@ -1723,15 +1723,16 @@ class NewTraitTests(unittest.TestCase):
         self.assertTrue(intended)
 
     def test_pointing_a_caller_points_at_an_outside_thing_and_its_hearers_read_the_finger(self):
-        from tools.Brain import OUTPUTS, OUTSIDE_SENSES, POINT, SENSES
+        from tools.Brain import OUTPUTS, OUTSIDE_SENSES, OWN_CHOICE, POINT, SENSES
         self.assertEqual(OUTPUTS[POINT], "point_threat")
-        self.assertEqual(OUTPUTS[-36], "point_comfort")
-        self.assertEqual(OUTPUTS[-35:-31], ("attend", "ignore", "point_one", "point_self"))  # and pointing at one animal, or itself
-        self.assertEqual(OUTPUTS[-1 - 13], "sixth_call_5")  # then a second word's sounds
-        self.assertEqual(OUTPUTS[-4], "unit_concept_word")  # then a message's units
-        self.assertEqual(OUTPUTS[-3:], ("volume_whisper", "volume_speak", "volume_shout"))  # then its volume (see VOLUME)
-        self.assertEqual(len(OUTPUTS), POINT + len(OUTSIDE_SENSES) + 4 + 18 + 10 + 3)
-        self.assertEqual(SENSES[-319:-313], ("pointed", "pointed_closeness", "attending", "sees_pointing", "watched", "addressed"))
+        self.assertEqual(OUTPUTS[OWN_CHOICE - 36], "point_comfort")
+        self.assertEqual(OUTPUTS[OWN_CHOICE - 35:OWN_CHOICE - 31], ("attend", "ignore", "point_one", "point_self"))  # and pointing at one animal, or itself
+        self.assertEqual(OUTPUTS[OWN_CHOICE - 1 - 13], "sixth_call_5")  # then a second word's sounds
+        self.assertEqual(OUTPUTS[OWN_CHOICE - 4], "unit_concept_word")  # then a message's units
+        self.assertEqual(OUTPUTS[OWN_CHOICE - 3:OWN_CHOICE], ("volume_whisper", "volume_speak", "volume_shout"))  # then its volume (see VOLUME)
+        self.assertEqual(OUTPUTS[OWN_CHOICE:], (*(f"own_choice_{bit}" for bit in range(1, 8)), "foresee_surprise", *(f"other_choice_{bit}" for bit in range(1, 8)), "focus_danger", "focus_food", "focus_company", "focus_things", "schema_danger", "schema_food", "schema_company", "schema_things"))  # then the self-model (see SELF_FORESIGHT)
+        self.assertEqual(len(OUTPUTS), POINT + len(OUTSIDE_SENSES) + 4 + 18 + 10 + 3 + 23)
+        self.assertEqual(SENSES[SENSES.index("pointed"):SENSES.index("pointed") + 6], ("pointed", "pointed_closeness", "attending", "sees_pointing", "watched", "addressed"))
         dull = self.simulation._add_agent(encode_dna("grazer", sociability=1, intellect=1), 1, 1)
         keen = self.simulation._add_agent(encode_dna("grazer", sociability=7, intellect=7), 8, 8)
         self.assertGreater(Simulation.willing_to_learn(keen), Simulation.willing_to_learn(dull))
@@ -4418,7 +4419,12 @@ class CallTests(unittest.TestCase):
         self.assertIsNone(world._sense(hunter)[2].get("quarry"))
         caller.volume = WHISPER
         self.assertEqual(simulation_module.call_reach(caller), 0)
-        self.assertFalse(hears(beside) or hears(caller))  # muttered to itself
+        self.assertFalse(hears(beside))  # muttered to itself
+        self.assertTrue(hears(caller))  # and heard by itself, its inner voice (see INNER_VOICE), as no caller heard
+        self.assertIsNone(world._sense(caller)[2].get("loudest_from"))
+        self.assertTrue(world._sense(caller)[2]["inner_voice"])
+        with patch.object(simulation_module, "INNER_VOICE", 0.0):
+            self.assertFalse(hears(caller))
         self.assertIsNone(world._sense(hunter)[2].get("quarry"))
         caller.last_call = FIRST_CALL
         self.assertEqual(Simulation._call_cost(caller), 0.0)  # a whisper costs nothing

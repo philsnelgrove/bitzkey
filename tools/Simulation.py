@@ -24,7 +24,8 @@ from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FI
                          OUTSIDE, OUTSIDE_FORESEEN, OUTSIDE_SENSES, VOICE_SENSES, utterance_sense, WISH, WISHES, HEARD_WISH_SENSE, WISH_BREED, WISH_ATTACK_THAT, WISH_FEED, WISH_DEFEND, WISH_BUILD, WISH_FLEE, OUTSIDE_THINGS, POINT, POINTED_SENSE, GOAL_SENSE, GOAL_NEED_SENSE, GOAL_DESIRE_SENSE, GOAL_THING_SENSE, GOAL_ONE_SENSE, GOAL_DEED_SENSE, MEANT_SENSE, NAMED_SENSE, MEANT_DEED_SENSE, utterance2_sense, word2_output, ATTEND, ATTEND_YES, ATTEND_NO, POINT_ONE, POINT_ONE_THING, POINT_SELF, POINT_SELF_THING, point_output,
                          choice_odds, depth_for, gene_senses, imagined_call, imagining, make_senses, memory_after, width_for,
                          MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense,
-                         VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM)
+                         VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM,
+                         OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, IMAGINED_BITS)
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
                           inherit_mind,
                           ring_difference, social_difference, social_word, BODY_MUTATION_CHANCE, COLD_TOLERANCE,
@@ -458,6 +459,17 @@ CALL_REACH = 16
 # as its brain chooses, or screamed, unbidden, crying out in fear or pain. 0: all shouted. As the C++ version's.
 VOLUME = 1.0
 SPEAK_REACH = 1
+# The self-model (the user's milestone; see SELF_FORESIGHT): what the world does anyway foreseen, and agency sensed
+# (AGENCY); itself foreseen, its choice, surprise and focus (SELF_FORESIGHT); its whisper heard by itself (INNER_VOICE);
+# imagining trusted the less the more surprised it foresees it will be (CERTAINTY_TRUST); the choice of the nearest it
+# knows foreseen (OTHER_FORESIGHT); and its focus, the kinds of thing it did not turn to sensed dimmer (FOCUS_DIM).
+# As the C++ version's.
+AGENCY = 1.0
+SELF_FORESIGHT = 1.0
+INNER_VOICE = 0.5
+CERTAINTY_TRUST = 0.5
+OTHER_FORESIGHT = 1.0
+FOCUS_DIM = 0.25
 CALL_COST = 0.0  # hunger for each sound of a call: two sounds cost twice as much as one (0.3 until 3.214)
 CALL_EFFORT = 0.05  # each call taught this much less for its effort, felt not paid; as the C++ version's
 # Learning a word (the user's idea, the action learn): one spoken to alone may say the sounds back to the speaker,
@@ -1852,6 +1864,22 @@ class Bitzkey:
     meat_lean: float = 0.0  # a grazer's lean toward meat from marrow eaten, 0 to 1; at 1 it turns omnivore
     expected: list[float] | None = None  # what it foresaw of what it last chose, if it imagined it
     surprise: float = 0.0  # how far its last turn differed from what it foresaw, about 0..1
+    # The self-model (see SELF_FORESIGHT), as the C++ version's:
+    expected_plain: list[float] | None = None  # what it foresaw of its last turn with nothing pictured (see AGENCY)
+    change_size: float = 0.0  # how far its last turn changed things, the surprise had it foreseen no change
+    agency: float = 0.0  # how much better its own deed pictured foresaw what came than nothing pictured, -1..1, 0 unknown
+    surprised_u: float = 0.0  # how surprised it was by its last turn, 0..1 (see CERTAINTY_TRUST)
+    unsure: float = 0.0  # how surprised it foresaw, as it chose, it would be, 0..1
+    own_guess: int = -1  # the choice it foresaw, as it chose, it would make; -1 none
+    other_target: int = -1  # the one whose choice it foresaw (see OTHER_FORESIGHT), and that choice; -1 none
+    other_guess: int = -1
+    focus: int = -1  # where its brain turned its focus as it chose (see FOCUS_DIM), and when
+    focus_turn: int = -1
+    schema: list[float] = field(default_factory=lambda: [0.0] * 4)  # its focus as it modelled it as it chose, and when
+    schema_turn: int = -1
+    inner_heard_turn: int = -1  # the turn it last heard its own whisper (see INNER_VOICE)
+    surprised_turn: int = -1  # the turn its surprise was last judged
+    prior_focus: int = -1  # the focus it took before its last
     last_tried: dict = field(default_factory=dict)  # the turn after it last chose each action
     carried_seed: int = 0  # kept from raw fruit it ate, up to its capacity, and no weight to it
     crafts: int = 0  # a bit for each craft it has discovered
@@ -3064,7 +3092,7 @@ class Simulation:
             found.update(caller_regard=self._regard_for(agent, caller))
         if nearest is not None:
             found.update(known_closeness=self._closeness(agent, (nearest.x, nearest.y), sight), known_regard=regard, known_danger=danger, known_skill=skill,
-                         known_steps=abs(nearest.x - agent.x) + abs(nearest.y - agent.y), known_east=max(-1.0, min(1.0, (nearest.x - agent.x) / sight)),
+                         known_steps=abs(nearest.x - agent.x) + abs(nearest.y - agent.y), known_one=nearest.identifier, known_east=max(-1.0, min(1.0, (nearest.x - agent.x) / sight)),
                          known_south=max(-1.0, min(1.0, (nearest.y - agent.y) / sight)))
         return found
 
@@ -4437,6 +4465,28 @@ class Simulation:
                 heard[f"{name}_south"] = max(-1.0, min(1.0, float(addressed.y - agent.y)))
                 heard[f"{name}_kin"] = float(addressed.species == agent.species)
             heard["addressed"] = 1.0
+        if (caller is None and not DEAF and INNER_VOICE > 0 and VOLUME > 0 and agent.volume == WHISPER
+                and agent.call_turn == self.turn - 1 and agent.call >= FIRST_CALL and not agent.spoke_alone):
+            # Its inner voice: hearing no other, its own whisper, as from beside it, in its own voice, with nothing to tell it
+            # whose it is but that voice. Sensed alone: it is no caller heard, its words taken from none. As the C++ version's.
+            for call in (agent.call, *(FIRST_CALL + sound for sound in agent.sounds if sound >= 0)):
+                name = f"heard_call_{call - FIRST_CALL + 1}"
+                heard[name] = min(1.0, INNER_VOICE)
+                heard[f"{name}_east"] = heard[f"{name}_south"] = 0.0
+                heard[f"{name}_kin"] = 1.0
+            heard[f"heard_first_{agent.call - FIRST_CALL + 1}"] = 1.0
+            for place, sound in zip(("second", "third"), agent.sounds):
+                if sound < 0:
+                    break
+                heard[f"heard_{place}_{sound + 1}"] = 1.0
+            if agent.call2 >= FIRST_CALL:
+                heard[f"heard_fourth_{agent.call2 - FIRST_CALL + 1}"] = 1.0
+                for place, sound in zip(("fifth", "sixth"), agent.sounds2):
+                    if sound < 0:
+                        break
+                    heard[f"heard_{place}_{sound + 1}"] = 1.0
+            heard.update(zip(VOICE_SENSES, call_tag(agent, agent)))
+            agent.inner_heard_turn = self.turn
         if caller is not None:  # and the loudest call, sound by sound
             heard[f"heard_first_{caller.call - FIRST_CALL + 1}"] = 1.0
             for place, sound in zip(("second", "third"), caller.sounds):
@@ -5347,9 +5397,20 @@ class Simulation:
                              else agent.last_choice)
                     row[about] += 1.0
                 changes[index] = what_changed(agent.species, agent.last_senses, plans[index][1])
+                agent.agency = agent.surprised_u = 0.0  # unknown, unless judged below
                 if agent.expected is not None and FORESIGHT_LEARNING > 0:  # what came, against what it imagined
                     agent.surprise = sum(abs(change - max(-1.0, min(1.0, foreseen))) for change, foreseen in zip(changes[index], agent.expected)) / len(FORESEEN)
+                    agent.change_size = sum(abs(change) for change in changes[index]) / len(FORESEEN)
+                    agent.surprised_turn = self.turn
                     reward += SURPRISE_JOY * (0.5 + agent.feeling("curiosity")) * agent.surprise
+                    # Its agency, felt (see AGENCY): how much better its own deed pictured foresaw what came than nothing
+                    # pictured; and its surprise as a share, 0 foreseen exactly. As the C++ version's.
+                    if agent.expected_plain is not None:
+                        plain = sum(abs(change - max(-1.0, min(1.0, foreseen))) for change, foreseen in zip(changes[index], agent.expected_plain)) / len(FORESEEN)
+                        if AGENCY > 0 and plain + agent.surprise > 1e-9:
+                            agent.agency = (plain - agent.surprise) / (plain + agent.surprise)
+                    if agent.surprise + agent.change_size > 1e-9:
+                        agent.surprised_u = agent.surprise / (agent.surprise + agent.change_size)
                 best_call = max(valued[call_output(call)] for call in (SILENT, *plans[index][3]["calls"]))
                 # What its call is taught: the whole turn, or by the Call baseline only the call's own part.
                 agent.call_whole = reward + self._discount(agent) * best_call + CALL_HABIT * agent.habit_pull + SPEAK_AS_HEARD * agent.call_understood
@@ -5368,6 +5429,8 @@ class Simulation:
             for index, change in changes.items():
                 if index in members and FORESIGHT_LEARNING > 0:
                     self._foresee(plans[index][0], change, plans[index][1])
+                if index in members:  # the self-model's lessons
+                    self._know_itself(plans[index][0], lessons[index][0], change)
             for index in members:  # what each values beyond the Value limit, taught back to it
                 self._rein_in(plans[index][0], plans[index][1], values[index])
         amplified: dict[int, list[float]] = {}  # by plan: what the respected call's stronger pull added to each action
@@ -5471,8 +5534,9 @@ class Simulation:
             if sights:  # each against the others, so imagining favours none of them over the rest of its options
                 mean = sum(foreseen_worth(sight) for sight in sights.values()) / len(sights)
                 valued = list(valued)
+                trust = 1.0 - CERTAINTY_TRUST * max(0.0, min(1.0, calls_valued[UNSURE_OUTPUT]))
                 for option, sight in sights.items():
-                    valued[option] += IMAGINATION * (foreseen_worth(sight) - mean)
+                    valued[option] += IMAGINATION * trust * (foreseen_worth(sight) - mean)
             odds = choice_odds(valued, options)
             roll = self.random.random()
             explore = self.random.random()
@@ -5842,6 +5906,28 @@ class Simulation:
             if not idle[index]:
                 agent.held = memory_after(calls_valued, agent.held)
             agent.expected = sights.get(choice)
+            agent.expected_plain = list(calls_valued[FORESIGHT:FORESIGHT + len(FORESEEN)]) if agent.expected is not None else None
+            # The self-model (see SELF_FORESIGHT): what its brain foresees of itself as it chooses, and of the one it knows
+            # nearest; where it turns its focus, by its brain's odds, and its schema of that focus. As the C++ version's.
+            agent.own_guess = agent.other_target = -1
+            if not idle[index]:
+                def guessed(first: int) -> int:
+                    return sum((1 if calls_valued[first + bit] > 0 else 0) << bit for bit in range(IMAGINED_BITS))
+                agent.unsure = max(0.0, min(1.0, calls_valued[UNSURE_OUTPUT]))
+                if SELF_FORESIGHT > 0:
+                    agent.own_guess = guessed(OWN_CHOICE)
+                if OTHER_FORESIGHT > 0 and situation.get("known_one", -1) >= 0:
+                    agent.other_target, agent.other_guess = situation["known_one"], guessed(OTHER_CHOICE)
+                if FOCUS_DIM > 0:
+                    roll, picked = whim(agent.identifier ^ 0x464F4355, self.turn), FOCUS + FOCUS_KINDS - 1
+                    for output, chance in choice_odds(calls_valued, [FOCUS + kind for kind in range(FOCUS_KINDS)]).items():
+                        roll -= chance
+                        picked = output
+                        if roll < 0:
+                            break
+                    agent.prior_focus, agent.focus, agent.focus_turn = agent.focus, picked - FOCUS, self.turn
+                    agent.schema = [max(0.0, min(1.0, calls_valued[SCHEMA + kind])) for kind in range(FOCUS_KINDS)]
+                    agent.schema_turn = self.turn
             agent.last_senses = senses
             agent.prior_choice = agent.last_choice
             agent.last_choice = choice
@@ -6324,6 +6410,7 @@ class Simulation:
         heard_from = self._kin_caller(agent)
         lands, land, war = self._land_senses(agent, sight)
         standing, admired, standout = self._standing(agent, sight)
+        known_found = self._known_senses(agent, caller, sight)
         senses = make_senses(
             hunger=min(1.0, agent.hunger / 100),
             health=max(0.0, agent.health / agent.max_health),
@@ -6397,7 +6484,7 @@ class Simulation:
             **heard,
             **{f"memory_{neuron + 1}": held for neuron, held in enumerate(agent.held)},
             **self._map_senses(agent),
-            **{name: value for name, value in self._known_senses(agent, caller, sight).items() if name != "known_steps"},
+            **{name: value for name, value in known_found.items() if name not in ("known_steps", "known_one")},
             student_near=min(3, len(students)) / 3,
             **({} if oldest is None else {
                 "elder_age": min(1.0, oldest.age / YEAR_LENGTH), "elder_closeness": self._closeness(agent, (oldest.x, oldest.y), sight),
@@ -6447,6 +6534,18 @@ class Simulation:
                     for seen, sense in enumerate(OUTSIDE_SENSES):
                         if seen != pointed:
                             senses[sense] *= 1 - min(1.0, ATTENTION)
+        # The self-model (see SELF_FORESIGHT): its agency and surprise as last judged, how surprised it foresaw it would be,
+        # its attention schema's foresight of its focus; and the kinds of thing it did not turn its focus to, dimmer.
+        senses[AGENCY_SENSE] = agent.agency if AGENCY > 0 else 0.0
+        senses[AGENCY_SENSE + 1] = agent.surprised_u
+        senses[AGENCY_SENSE + 2] = agent.unsure
+        if agent.schema_turn == self.turn - 1:
+            for kind in range(FOCUS_KINDS):
+                senses[AGENCY_SENSE + 3 + kind] = agent.schema[kind]
+        if FOCUS_DIM > 0 and agent.focus_turn == self.turn - 1 and agent.focus >= 0:
+            for thing, sense in enumerate(OUTSIDE_SENSES):
+                if FOCUS_OF[thing] != agent.focus:
+                    senses[sense] *= 1 - min(1.0, FOCUS_DIM)
         agent.heed_answer = -1
         word_reward = self._heed_words(agent, senses)  # what it has learnt of each thing, and of words heard, before habit dulls what it sees
         goal_unease, goal_relief = self._pursue(agent, senses, sight, available)  # and its needs and goal, likewise
@@ -6588,7 +6687,7 @@ class Simulation:
             senses[NAMED_SENSE + 1] = 0.0
         situation = {"meant": meant, "pointed": pointed, "pointed_from": pointed_from, "attend_to": attend_to, "attend_known": attend_known, "watched": watched_by,"envy": envied, "claim_from": claim_from, "claim": claim, "gift_to": gift_to, "gift": gift, "trade_with": trade_with, "wanted": wanted_good, "offered": offered_good, "teacher_steps": -1 if teacher is None else abs(teacher.x - agent.x) + abs(teacher.y - agent.y),
                      "mate": mate, "nurseries": nurseries, "young_near": young, "young": own_young, "prey": target, "threat": threat,
-                     "threats": len(threats), "annoyed_by": annoyed_by, "answers": [agent.heed_answer, -1], "babbled": False, "babble_addressed": False, "heard_from": heard_from, "loudest_from": caller, "loudest_sounds": ([caller.call - FIRST_CALL, *caller.sounds] if caller is not None and caller.call >= FIRST_CALL else None), "quarry": quarry, "shoot_at": shoot_at, "practise_on": practise_on, "hunter": hunter, "suitor": suitor, "suitor_at": suitor and (suitor.x, suitor.y),
+                     "threats": len(threats), "known_one": int(known_found.get("known_one", -1)), "inner_voice": agent.inner_heard_turn == self.turn, "annoyed_by": annoyed_by, "answers": [agent.heed_answer, -1], "babbled": False, "babble_addressed": False, "heard_from": heard_from, "loudest_from": caller, "loudest_sounds": ([caller.call - FIRST_CALL, *caller.sounds] if caller is not None and caller.call >= FIRST_CALL else None), "quarry": quarry, "shoot_at": shoot_at, "practise_on": practise_on, "hunter": hunter, "suitor": suitor, "suitor_at": suitor and (suitor.x, suitor.y),
                      "grass": grass, "grass_here": grass_here, "carrion": carrion, "kill": kill, "flora": flora, "assailant": assailant, "rivalry": agent.rivalry, "kin": kin,
                      "others": others, "defend_target": defend_target, "for_herd": assailant is None,
                      "herd": herd, "herd_near": herd_near, "herd_middle": herd_middle, "store": store, "fletch_for": fletch_for,
@@ -7426,6 +7525,34 @@ class Simulation:
             agent.brain.learn(imagining(agent.last_senses, agent.last_choice), FORESIGHT + thing, change[thing], rate)
             if agent.last_call >= 0:  # and what it called, or its silence, as if it had pictured that: what follows a call
                 agent.brain.learn(imagining(agent.last_senses, imagined_call(agent.last_call)), FORESIGHT + thing, change[thing], rate)
+
+    def _know_itself(self, agent: Bitzkey, target: float, change: Sequence[float]) -> None:
+        """The self-model's lessons (see SELF_FORESIGHT), each taught by what then came, one of each kind a turn, by turns
+        as foresight's: what the world does anyway (AGENCY); the choice it in the end made, and how surprised it was; the
+        choice of the one it knows nearest (OTHER_FORESIGHT); its focus, by how its turn went, and its schema of that focus
+        (FOCUS_DIM). As the C++ version's know_itself."""
+        base = self._learning_rate(agent)
+        rate = base * FORESIGHT_LEARNING
+
+        def lesson(output: int, aim: float, at: float) -> None:
+            if at > 0:
+                agent.brain.learn(agent.last_senses, output, aim, at)
+
+        bit = self.turn % IMAGINED_BITS
+        thing = self.turn % len(FORESEEN)
+        lesson(FORESIGHT + thing, change[thing], rate * AGENCY)
+        if 0 <= agent.last_choice < len(ACTIONS):
+            lesson(OWN_CHOICE + bit, 1.0 if agent.last_choice >> bit & 1 else -1.0, rate * SELF_FORESIGHT)
+        if agent.surprised_turn == self.turn:
+            lesson(UNSURE_OUTPUT, agent.surprised_u, rate * SELF_FORESIGHT)
+        if agent.other_target >= 0:
+            other = self.find_agent(agent.other_target)
+            if other is not None and other.alive and other.chosen_turn == self.turn - 1 and 0 <= other.last_choice < len(ACTIONS):
+                lesson(OTHER_CHOICE + bit, 1.0 if other.last_choice >> bit & 1 else -1.0, rate * OTHER_FORESIGHT)
+        if FOCUS_DIM > 0 and agent.focus_turn == self.turn - 1 and agent.focus >= 0:
+            lesson(FOCUS + agent.focus, target, base)
+            kind = self.turn % FOCUS_KINDS
+            lesson(SCHEMA + kind, 1.0 if kind == agent.focus else 0.0, rate * SELF_FORESIGHT)
 
     def _imagine(self, agent: Bitzkey, senses: Sequence[float], options: Sequence[int], valued: Sequence[float], situation: dict) -> dict[int, list[float]]:
         """What it foresees would come of each of its best-valued options, if it is free to think."""
