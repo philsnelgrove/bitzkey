@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from tools.Brain import (ACTIONS, OUTPUTS, VALUE_SCALE, read_senses, BASE_WIDTH, INPUT_SIZE, MAX_WIDTH, SENSES, Brain, choice_odds, depth_for, gene_senses,
-                         make_senses, width_for)
+                         make_senses, width_for, BrainBatch)
 from tools.Genome import BODY_TRAITS, TEMPERAMENT, encode_dna
 
 
@@ -445,3 +445,78 @@ class MemoryTests(unittest.TestCase):
         still = brain.copy()
         still.learn_memory(read_on(brain), [], eat, target, 0.05)  # with nothing before, nothing to learn
         self.assertEqual(still, brain)
+
+
+class SkipTests(unittest.TestCase):
+    """Skip connections (BRAIN_SKIPS), as the C++ version has them."""
+
+    def test_layers_after_the_first_add_their_work_and_learn_down_the_skip(self):
+        from tools import Brain as module
+        rng = random.Random(11)
+        plain = Brain.random(rng, 3, 38)
+        skipping = plain.copy()
+        skipping.skips = True
+        senses = [0.0] * INPUT_SIZE
+        for sense in range(0, INPUT_SIZE, 7):
+            senses[sense] = rng.uniform(0.0, 1.0)
+        hidden = plain._activations(senses)[1]
+        for weights, biases in skipping.layers[1:]:
+            hidden = hidden + np.array([math.tanh(value) for value in weights @ hidden + biases])
+        expected = (skipping.output_weights @ hidden + skipping.output_biases) / VALUE_SCALE
+        np.testing.assert_allclose(skipping.values(senses), expected, rtol=1e-10)
+        # A lesson moves a weight by the rate times the error times how the value (in hundredths) moves with it.
+        with patch.object(module, "FLAT_SPOT", 0.0):
+            action, rate = 3, 0.01
+            target = skipping.values(senses)[action] + 0.5
+            for layer, neuron, read in ((0, 5, 14), (1, 2, 9), (2, 30, 1)):
+                up, down = skipping.copy(), skipping.copy()
+                up.layers[layer][0][neuron, read] += 1e-6
+                down.layers[layer][0][neuron, read] -= 1e-6
+                slope = (up.values(senses)[action] - down.values(senses)[action]) * VALUE_SCALE / 2e-6
+                taught = skipping.copy()
+                taught.learn(senses, action, target, rate)
+                error = skipping.values(senses)[action] - target
+                moved = taught.layers[layer][0][neuron, read] - skipping.layers[layer][0][neuron, read]
+                self.assertAlmostEqual(moved / (-rate * error * slope), 1.0, places=4)
+
+    def test_a_batch_works_brains_with_skips_and_without_as_each_alone(self):
+        rng = random.Random(12)
+        brains = [Brain.random(rng, 3, 38) for _ in range(4)]
+        for brain in brains[1::2]:
+            brain.start_skipping()
+        alone = [brain.copy() for brain in brains]
+        senses = np.array([[rng.uniform(0.0, 1.0) if sense % 9 == 0 else 0.0 for sense in range(INPUT_SIZE)] for _ in brains])
+        batch = BrainBatch(brains)
+        np.testing.assert_allclose(batch.values(senses), [brain.values(row) for brain, row in zip(alone, senses)], rtol=1e-9, atol=1e-12)
+        actions, targets, rates = np.array([1, 2, 3, 4]), np.array([0.5, -0.5, 0.2, 0.9]), np.full(4, 0.05)
+        batch.learn(senses, actions, targets, rates)
+        batch.write_back()
+        for brain, row, action, target in zip(alone, senses, actions, targets):
+            brain.learn(row, int(action), float(target), 0.05)
+        for brain, by_itself in zip(brains, alone):
+            for (weights, biases), (theirs, their_biases) in zip(brain.layers, by_itself.layers):
+                np.testing.assert_allclose(weights, theirs, rtol=1e-9, atol=1e-12)
+                np.testing.assert_allclose(biases, their_biases, rtol=1e-9, atol=1e-12)
+
+    def test_skips_are_the_mothers_flipped_at_the_skip_mutation(self):
+        from tools import Brain as module
+        rng = random.Random(13)
+        mother, father = Brain.random(rng, 2, 38), Brain.random(rng, 2, 38)
+        with patch.object(module, "SKIP_MUTATION", 0.0):
+            self.assertFalse(Brain.inherit(mother, father, rng, 2, 38, 0.0).skips)
+            mother.skips = True
+            self.assertTrue(Brain.inherit(mother, father, rng, 2, 38, 0.0).skips)
+            self.assertFalse(Brain.inherit(father, mother, rng, 2, 38, 0.0).skips)
+            deeper = Brain.inherit(mother, father, rng, 4, 38, 0.0)
+            self.assertFalse(deeper.layers[2][0].any() or deeper.layers[3][0].any())  # beyond its parents', silent
+        mother.skips = False
+        with patch.object(module, "SKIP_MUTATION", 1.0), patch.object(module, "SKIP_START", 0.25):
+            gained = Brain.inherit(mother, mother, rng, 2, 38, 0.0)
+            self.assertTrue(gained.skips)
+            self.assertAlmostEqual(gained.layers[1][0][0, 3], 0.25 * mother.layers[1][0][0, 3])
+        with patch.object(module, "SKIP_MUTATION", 1.0), patch.object(module, "BRAIN_SKIPS", 0.0):
+            self.assertFalse(Brain.inherit(mother, mother, rng, 2, 38, 0.0).skips)
+        saved = Brain.random(rng, 2, 38)
+        saved.start_skipping()
+        self.assertTrue(Brain.from_record(saved.to_record()).skips)
+        self.assertFalse(Brain.from_record(father.to_record()).skips)

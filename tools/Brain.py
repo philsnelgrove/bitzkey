@@ -387,6 +387,14 @@ BASE_WIDTH = 38    # neurons in each hidden layer, up to an intellect of MAX_DEP
 WIDTH_STEP = 5     # neurons more in each layer for each point of intellect beyond MAX_DEPTH
 MAX_WIDTH = BASE_WIDTH + WIDTH_STEP * (TRAIT_MAX - MAX_DEPTH)
 FLAT_SPOT = 0.1  # added to each hidden neuron's slope when it learns, so one pinned at either end of tanh still learns a little
+# Skip connections: a brain with skips has each hidden layer after the first add its work to what it was given,
+# h + tanh(W h + b), rather than replace it, so a layer with nothing to add passes the signal on and a lesson's error
+# reaches the first layer undimmed. Inherited from the mother; SKIP_MUTATION of births flip it. BRAIN_SKIPS 0: no
+# child has skips (brains that have them keep them). A brain that gains skips has its layers after the first start at
+# SKIP_START of their size, so it begins calm; layers a skip brain has beyond its parents' start silent.
+BRAIN_SKIPS = 1.0
+SKIP_MUTATION = 0.02
+SKIP_START = 0.1
 LESSON_LIMIT = 2.0  # the most one lesson's error counts for, so a rare but large surprise teaches, but no lesson runs wild
 TEMPERATURE = 0.5  # loose enough that an action valued a little below the best is still tried
 MUTATION = 0.0
@@ -601,6 +609,7 @@ class Brain:
         self.output_biases = np.array(output_biases, dtype=float)
         # Each hidden layer's (weights, biases) traces, then the output layer's; None until it first learns.
         self.traces: list[tuple[np.ndarray, np.ndarray]] | None = None
+        self.skips = False  # its layers after the first add to what they were given (see BRAIN_SKIPS)
 
     @property
     def depth(self) -> int:
@@ -670,7 +679,25 @@ class Brain:
             for weights, size in ([(weights, mutation) for weights, _ in child.layers] + [(child.output_weights, mutation * VALUE_SCALE)]
                                   + [(biases, mutation) for _, biases in child.layers] + [(child.output_biases, mutation * VALUE_SCALE)]):
                 weights += size * np.array([stream.normal() for _ in range(weights.size)]).reshape(weights.shape)
+        # Skips: the mother's (the first parent's), flipped at SKIP_MUTATION, drawn last so the weights are drawn as
+        # without; none with BRAIN_SKIPS off. Gaining them, its layers after the first start small; with them, its
+        # layers beyond its parents' start silent, where without they pass their input on.
+        if BRAIN_SKIPS > 0:
+            child.skips = first.skips != (stream.random() < SKIP_MUTATION)
+            if child.skips and not first.skips:
+                child.start_skipping()
+            if child.skips:
+                for index in range(max(1, first.depth, second.depth), child.depth):
+                    child.layers[index][0][...] = 0.0
+                    child.layers[index][1][...] = 0.0
         return child
+
+    def start_skipping(self) -> None:
+        """Made a brain with skips (see BRAIN_SKIPS): its layers after the first cut to SKIP_START of their size."""
+        self.skips = True
+        for weights, _ in self.layers[1:]:
+            weights *= SKIP_START
+        self.traces = None
 
     def centre_inputs(self) -> None:
         """Made to read the senses centred (read_senses), from a brain that read them as they were, choosing just as
@@ -696,8 +723,11 @@ class Brain:
         shallower without its last layers, and each layer cut down or padded (see _fitted)."""
         layers = [(_fitted(weights, (width, INPUT_SIZE if index == 0 else width)), _fitted(biases, (width,)))
                   for index, (weights, biases) in enumerate(self.layers[:depth])]
-        layers += [_identity_layer(width) for _ in range(depth - len(layers))]
-        return Brain(layers, _fitted(self.output_weights, (len(OUTPUTS), width)), self.output_biases)
+        layers += [(np.zeros((width, width)), np.zeros(width)) if self.skips else _identity_layer(width)
+                   for _ in range(depth - len(layers))]
+        brain = Brain(layers, _fitted(self.output_weights, (len(OUTPUTS), width)), self.output_biases)
+        brain.skips = self.skips
+        return brain
 
     def _activations(self, inputs: Sequence[float]) -> list[np.ndarray]:
         """The senses, then each hidden layer's output."""
@@ -706,10 +736,16 @@ class Brain:
             raise ValueError(f"Expected {INPUT_SIZE} inputs, got {activation.size}.")
         activation = read_senses(activation)
         activations = [activation]
-        for weights, biases in self.layers:
-            activation = _tanh((weights * activation).sum(axis=1) + biases)
+        for index, (weights, biases) in enumerate(self.layers):
+            worked = _tanh((weights * activation).sum(axis=1) + biases)
+            activation = worked + activation if self.skips and index else worked  # with skips, added to what it was given
             activations.append(activation)
         return activations
+
+    def _slope(self, activations: list[np.ndarray], index: int) -> np.ndarray:
+        """Each neuron's tanh slope in layer `index`, from its output, less what the skip carried past it."""
+        value = activations[index + 1] - activations[index] if self.skips and index else activations[index + 1]
+        return 1 - value * value + FLAT_SPOT
 
     def values(self, inputs: Sequence[float]) -> list[float]:
         """Return the estimated value of every output, its actions' then its calls', in this situation."""
@@ -729,9 +765,9 @@ class Brain:
         self.output_weights[action] -= output_step * top
         for index in range(self.depth - 1, -1, -1):
             weights, biases = self.layers[index]
-            delta = gradient * (1 - activations[index + 1] * activations[index + 1] + FLAT_SPOT)
+            delta = gradient * self._slope(activations, index)
             if index:
-                gradient = (weights * delta[:, None]).sum(axis=0)
+                gradient = (weights * delta[:, None]).sum(axis=0) + (gradient if self.skips else 0.0)  # and straight down the skip
             biases -= learning_rate * delta
             weights -= learning_rate * np.outer(delta, activations[index])
         self.output_biases[action] -= output_step
@@ -762,9 +798,9 @@ class Brain:
         gradient = self.output_weights[action]
         for index in range(self.depth - 1, -1, -1):
             weights, _ = self.layers[index]
-            delta = gradient * (1 - activations[index + 1] * activations[index + 1] + FLAT_SPOT)
+            delta = gradient * self._slope(activations, index)
             if index:
-                gradient = (weights * delta[:, None]).sum(axis=0)
+                gradient = (weights * delta[:, None]).sum(axis=0) + (gradient if self.skips else 0.0)  # and straight down the skip
             weight_trace, bias_trace = hidden[index]
             weight_trace *= decay
             weight_trace += np.outer(delta, activations[index])
@@ -795,9 +831,9 @@ class Brain:
         carried = np.zeros(MEMORY_NEURONS)
         for index in range(self.depth - 1, -1, -1):
             weights, _ = self.layers[index]
-            delta = gradient * (1 - activations[index + 1] * activations[index + 1] + FLAT_SPOT)
+            delta = gradient * self._slope(activations, index)
             if index:
-                gradient = (weights * delta[:, None]).sum(axis=0)
+                gradient = (weights * delta[:, None]).sum(axis=0) + (gradient if self.skips else 0.0)  # and straight down the skip
             else:
                 carried = (weights[:, held] * delta[:, None]).sum(axis=0) / VALUE_SCALE
         for step, before in enumerate(past):
@@ -817,9 +853,9 @@ class Brain:
             reached = np.zeros(MEMORY_NEURONS)
             for index in range(self.depth - 1, -1, -1):
                 weights, biases = self.layers[index]
-                delta = gradient * (1 - activations[index + 1] * activations[index + 1] + FLAT_SPOT)
+                delta = gradient * self._slope(activations, index)
                 if index:
-                    gradient = (weights * delta[:, None]).sum(axis=0)
+                    gradient = (weights * delta[:, None]).sum(axis=0) + (gradient if self.skips else 0.0)  # and straight down the skip
                 elif step + 1 < len(past):
                     reached = (weights[:, held] * delta[:, None]).sum(axis=0) / VALUE_SCALE
                 biases -= learning_rate * delta
@@ -837,6 +873,7 @@ class Brain:
 
     def copy(self) -> Brain:
         brain = Brain(self.layers, self.output_weights, self.output_biases)
+        brain.skips = self.skips
         if self.traces is not None:
             brain.traces = [(weights.copy(), biases.copy()) for weights, biases in self.traces]
         return brain
@@ -854,7 +891,7 @@ class Brain:
             # The output layer exported whole, as it values (it is held in hundredths), lest rounding lose it.
             "output_weights": [rounded(weights / VALUE_SCALE) for weights in self.output_weights],
             "output_biases": rounded(self.output_biases / VALUE_SCALE),
-        }
+        } | ({"skips": True} if self.skips else {})
 
     @classmethod
     def from_record(cls, record: Mapping) -> Brain:
@@ -902,6 +939,7 @@ class Brain:
         if not record.get("centred_senses"):  # exported before brains read their senses centred
             brain.centre_inputs()
         brain.scale_values()  # its output layer exported whole, held in hundredths
+        brain.skips = record.get("skips") is True
         return brain
 
     def __eq__(self, other: object) -> bool:
@@ -909,7 +947,7 @@ class Brain:
                 and all(np.array_equal(mine[0], theirs[0]) and np.array_equal(mine[1], theirs[1])
                         for mine, theirs in zip(self.layers, other.layers))
                 and np.array_equal(self.output_weights, other.output_weights)
-                and np.array_equal(self.output_biases, other.output_biases))
+                and np.array_equal(self.output_biases, other.output_biases) and self.skips == other.skips)
 
 
 class BrainBatch:
@@ -928,11 +966,13 @@ class BrainBatch:
         self.rows = np.arange(len(brains))
         self.traces: list[np.ndarray] | None = None  # stacked as the weights, then the output layer's, once any learns traced
         self.traced = np.array([brain.traces is not None for brain in brains])
+        self.skips = np.array([float(brain.skips) for brain in brains])[:, None]  # 1 for a brain with skips (BRAIN_SKIPS)
 
     def _activations(self, inputs: np.ndarray) -> list[np.ndarray]:
         activations = [read_senses(inputs)]
-        for weights, biases in zip(self.weights, self.biases):
-            activations.append(np.tanh(np.matmul(weights, activations[-1][:, :, None])[:, :, 0] + biases))
+        for index, (weights, biases) in enumerate(zip(self.weights, self.biases)):
+            worked = np.tanh(np.matmul(weights, activations[-1][:, :, None])[:, :, 0] + biases)
+            activations.append(worked + self.skips * activations[-1] if index else worked)  # with skips, added to what it was given
         return activations
 
     def values(self, inputs: np.ndarray) -> np.ndarray:
@@ -944,9 +984,10 @@ class BrainBatch:
         """Each hidden layer's delta, from the top down, for a gradient at the top, worked out from the weights as
         they stand: (layer, delta) pairs."""
         for index in range(len(self.weights) - 1, -1, -1):
-            delta = gradient * (1 - activations[index + 1] * activations[index + 1] + FLAT_SPOT)
+            value = activations[index + 1] - self.skips * activations[index] if index else activations[index + 1]
+            delta = gradient * (1 - value * value + FLAT_SPOT)
             if index:
-                gradient = np.matmul(delta[:, None, :], self.weights[index])[:, 0, :]
+                gradient = np.matmul(delta[:, None, :], self.weights[index])[:, 0, :] + self.skips * gradient  # and down the skip
             yield index, delta
 
     def learn(self, inputs: np.ndarray, actions: np.ndarray, targets: np.ndarray, rates: np.ndarray) -> None:

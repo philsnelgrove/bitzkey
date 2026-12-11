@@ -96,7 +96,8 @@ class _Numbers:
                 self.add(biases)
             self.add(output_weights)
             self.add(output_biases)
-        return {"at": at, "depth": brain.depth, "width": brain.width, "traced": brain.traces is not None}
+        record = {"at": at, "depth": brain.depth, "width": brain.width, "traced": brain.traces is not None}
+        return record | {"skips": True} if brain.skips else record  # left out without, as worlds saved before skips have it
 
     def senses(self, senses) -> int | None:
         return None if senses is None else self.add(senses)
@@ -174,6 +175,7 @@ class _Reader:
             layers, output_weights, output_biases = sets[1]
             brain.traces = [(weights.copy(), biases.copy()) for weights, biases in layers]
             brain.traces.append((output_weights.copy(), output_biases.copy()))
+        brain.skips = record.get("skips") is True
         if self.uncentred:
             brain.centre_inputs()
         if self.unscaled:
