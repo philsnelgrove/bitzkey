@@ -576,6 +576,12 @@ _TABLE: dict[str, list[tuple]] = {
          1.0, 5.0, 0.1),
         ("BRAIN_COST", "Brain cost", "how much faster the brightest animal's hunger burns than the dullest's", 0.0, 1.0, 0.01),
         ("PREDATOR_BRAIN_COST", "Predator brain cost", "the share of the brain cost a predator pays", 0.0, 1.0, 0.05),
+        ("BRAIN_CHILDHOOD", "Brain childhood", "how much longer again the brightest animal's infancy lasts: nursed, herding, "
+         "feeble, not yet breeding", 0.0, 5.0, 0.1),
+        ("CHILD_PLASTICITY", "Child plasticity", "how much faster again an infant learns at the brightest, a share of it at less",
+         0.0, 5.0, 0.1),
+        ("BRAIN_GESTATION", "Brain gestation", "how much longer again the brightest mother carries her young", 0.0, 2.0, 0.05),
+        ("BRAIN_LITTER", "Brain litter", "the share smaller the brightest parents' litters are", 0.0, 0.9, 0.05),
         ("PREDATOR_FEAR", "Predator fear", "share of fear's effects a predator feels: dread, panic, keeping to its herd",
          0.0, 1.0, 0.05),
         ("PRIMAL_FREEZE", "Primal freeze", "chance an overcome animal freezes rather than flees, at the lowest intellect",

@@ -4,7 +4,7 @@ Bitzkeys began as an arena of sorts.  It was a test to see who would be the last
 So, we started implementing rules... some of them are natural laws, and some of them are instinct.  The goal of these rules was to bring balance to the world.  The first such rules nerfed omnivores by buffing the food gathering of grazers and predators.
 The coming years brought numerous tweaks, balances and special case considerations.  What follows below, is a complete list of every rule and it's definition.  These are all configurable in the sim client.
 
-There are 667 rules in 13 sections. Each gives its default, the range it may be set within and the step it moves by. Rules declared together in the code, because they shape one behaviour, are listed as numbered subsections of the first of them; where such a rule sits in another section, the connection is noted beneath it.
+There are 671 rules in 13 sections. Each gives its default, the range it may be set within and the step it moves by. Rules declared together in the code, because they shape one behaviour, are listed as numbered subsections of the first of them; where such a rule sits in another section, the connection is noted beneath it.
 
 ## Contents
 
@@ -13,7 +13,7 @@ There are 667 rules in 13 sections. Each gives its default, the range it may be 
 3. [Breeding](#3-breeding) (33 rules)
 4. [Feelings](#4-feelings) (26 rules)
 5. [Society](#5-society) (30 rules)
-6. [Mind](#6-mind) (283 rules)
+6. [Mind](#6-mind) (287 rules)
 7. [Fighting](#7-fighting) (147 rules)
 8. [Territory](#8-territory) (12 rules)
 9. [Herding](#9-herding) (9 rules)
@@ -1132,41 +1132,41 @@ Chance a fully fearful animal breaks when struck, near death.
 
 Default **1**; from 0 to 1, in steps of 0.05.
 
-#### 6.16.2 Primal fear (`PRIMAL_FEAR`)
-
-Chance a turn of being overcome by an overwhelmingly stronger hunter in sight.
-
-Default **1**; from 0 to 1, in steps of 0.05.
-
-#### 6.16.3 Primal fear, predators (`PRIMAL_FEAR_PREDATORS`)
+#### 6.16.2 Primal fear, predators (`PRIMAL_FEAR_PREDATORS`)
 
 How susceptible predators are, as a share.
 
 Default **0**; from 0 to 1, in steps of 0.05.
 
-#### 6.16.4 Predators loom (`PREDATOR_LOOMS`)
+#### 6.16.3 Predators loom (`PREDATOR_LOOMS`)
 
 Steps larger and stronger a predator counts as, sizing up a fight for primal fear.
 
 Default **2**; from 0 to 7, in steps of 1.
 
-#### 6.16.5 Predator intelligence (`PREDATOR_INTELLIGENCE`)
+#### 6.16.4 Brain childhood (`BRAIN_CHILDHOOD`)
 
-Times over a predator's intellect counts, up to the full range.
+How much longer again the brightest animal's infancy lasts: nursed, herding, feeble, not yet breeding.
 
-Default **2**; from 1 to 5, in steps of 0.1.
+Default **2**; from 0 to 5, in steps of 0.1.
 
-#### 6.16.6 Brain cost (`BRAIN_COST`)
+#### 6.16.5 Child plasticity (`CHILD_PLASTICITY`)
 
-How much faster the brightest animal's hunger burns than the dullest's.
+How much faster again an infant learns at the brightest, a share of it at less.
 
-Default **0.15**; from 0 to 1, in steps of 0.01.
+Default **2**; from 0 to 5, in steps of 0.1.
 
-#### 6.16.7 Predator brain cost (`PREDATOR_BRAIN_COST`)
+#### 6.16.6 Brain gestation (`BRAIN_GESTATION`)
 
-The share of the brain cost a predator pays.
+How much longer again the brightest mother carries her young.
 
-Default **0.5**; from 0 to 1, in steps of 0.05.
+Default **0.5**; from 0 to 2, in steps of 0.05.
+
+#### 6.16.7 Brain litter (`BRAIN_LITTER`)
+
+The share smaller the brightest parents' litters are.
+
+Default **0.5**; from 0 to 0.9, in steps of 0.05.
 
 #### 6.16.8 Predator fear (`PREDATOR_FEAR`)
 
@@ -2607,6 +2607,30 @@ Default **8**; from 0 to 32, in steps of 1.
 How much of a diary entry's vividness is left after each turn.
 
 Default **0.999**; from 0.9 to 1, in steps of 0.001.
+
+### 6.85 Primal fear (`PRIMAL_FEAR`)
+
+Chance a turn of being overcome by an overwhelmingly stronger hunter in sight.
+
+Default **1**; from 0 to 1, in steps of 0.05.
+
+#### 6.85.1 Predator intelligence (`PREDATOR_INTELLIGENCE`)
+
+Times over a predator's intellect counts, up to the full range.
+
+Default **2**; from 1 to 5, in steps of 0.1.
+
+#### 6.85.2 Brain cost (`BRAIN_COST`)
+
+How much faster the brightest animal's hunger burns than the dullest's.
+
+Default **0.15**; from 0 to 1, in steps of 0.01.
+
+#### 6.85.3 Predator brain cost (`PREDATOR_BRAIN_COST`)
+
+The share of the brain cost a predator pays.
+
+Default **0.5**; from 0 to 1, in steps of 0.05.
 
 ## 7. Fighting
 

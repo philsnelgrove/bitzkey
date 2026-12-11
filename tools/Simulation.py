@@ -1112,6 +1112,12 @@ PRIMAL_FEAR = 1.0
 PREDATOR_INTELLIGENCE = 2.0  # a predator's intellect counts this many times over in all it does, up to the full range
 BRAIN_COST = 0.15  # an animal's hunger burns this much faster at the highest inborn intellect, in proportion below
 PREDATOR_BRAIN_COST = 0.5  # the share of that brain cost a predator pays: meat affords a big brain
+# Life history (evolving brains, step 2): a bigger inborn brain buys a longer, more teachable childhood and pays for it
+# in slower breeding, each in proportion to inborn intellect, the brightest at the full amount, 0 turning it off.
+BRAIN_CHILDHOOD = 2.0  # the brightest's infancy (nursed, herding, feeble, not yet breeding) lasts this much longer again
+CHILD_PLASTICITY = 2.0  # an infant learns this much faster again at the brightest, a share of it at less
+BRAIN_GESTATION = 0.5  # the brightest mother carries her young this much longer again
+BRAIN_LITTER = 0.5  # and the brightest parents' litters are this share smaller
 PREDATOR_FEAR = 0.5  # a predator feels this share of its fear's effects: dread, panic, keeping close to its herd
 PREDATOR_LOOMS = 2   # sizing up a fight for primal fear, a predator counts as this many steps larger and stronger
 PRIMAL_FEAR_PREDATORS = 0.0  # predators are never overcome
@@ -2472,7 +2478,8 @@ class Bitzkey:
         grazer's GRAZER_INFANCY), the smallest SMALL_MATURITY of that, the larger more of it."""
         maturity = SMALL_MATURITY + (1 - SMALL_MATURITY) * share(int(self.body["size"]))
         part = {"predator": PREDATOR_INFANCY, "grazer": GRAZER_INFANCY, "omnivore": OMNIVORE_INFANCY}.get(self.species, 1.0)
-        return FEEBLE_YOUTH * part * maturity * self.lifespan
+        childhood = 1 + BRAIN_CHILDHOOD * self.inborn["intellect"] / TRAIT_MAX  # a bigger brain's longer childhood
+        return FEEBLE_YOUTH * part * maturity * self.lifespan * childhood
 
     @property
     def infant(self) -> bool:
@@ -7465,7 +7472,9 @@ class Simulation:
         cleverer it is; a predator's PREDATOR_LEARNING times as fast, an omnivore's with half that bonus."""
         sharpness = agent.intelligence
         hunter = {"predator": PREDATOR_LEARNING, "omnivore": 1 + (PREDATOR_LEARNING - 1) / 2}.get(agent.species, 1.0)
-        return LEARNING_RATE * (LEARNING_FLOOR + sharpness * (1 + LEARNING_BOOST * sharpness)) * hunter
+        # An infant learns faster still, CHILD_PLASTICITY more again at the highest inborn intellect, in proportion below.
+        plastic = 1 + CHILD_PLASTICITY * agent.inborn["intellect"] / TRAIT_MAX if agent.infant else 1.0
+        return LEARNING_RATE * (LEARNING_FLOOR + sharpness * (1 + LEARNING_BOOST * sharpness)) * hunter * plastic
 
     def _learn(self, agent: Bitzkey, target: float, outcome: float, replay: bool = False) -> None:
         """Learn from its own last choice, by TD(lambda), so the choices before it share in what came of it; its
@@ -10667,6 +10676,9 @@ class Simulation:
             comer.woo_to = -1
             break
         litter = litter_size([(parent.trait("litter"), parent.trait("size")) for parent in (first, second)])
+        if BRAIN_LITTER > 0:  # bigger-brained parents have smaller litters, by their mean inborn intellect
+            bright = (first.inborn["intellect"] + second.inborn["intellect"]) / (2.0 * TRAIT_MAX)
+            litter = max(1, int(litter * (1 - BRAIN_LITTER * bright) + 0.5))
         if CROWDING_LIMIT:
             litter = max(1, int(litter * (1 - self._crowding(first, second, own_kind=True) / CROWDING_LIMIT) + 0.5))  # its own kind
         needed = self._food_needed(first)
@@ -10706,7 +10718,8 @@ class Simulation:
                     brain.output_biases[now] = brain.output_biases[learnt]
             first.womb.append((dna, mind, brain, given / litter, generation, second.identifier))
         carried = gestation(first.trait("size"))  # a grazer's the shorter, by GRAZER_GESTATION
-        first.due_turn = self.turn + (max(1, int(carried * GRAZER_GESTATION + 0.5)) if first.species == "grazer" else carried)
+        brain_carry = 1 + BRAIN_GESTATION * first.inborn["intellect"] / TRAIT_MAX  # a bigger brain is carried longer
+        first.due_turn = self.turn + max(1, int(brain_carry * (carried * GRAZER_GESTATION if first.species == "grazer" else carried) + 0.5))
         for parent, partner, cost in zip((first, second), (second, first), costs, strict=True):
             parent.hunger += cost
             rest = PREDATOR_BREED_COOLDOWN if parent.species == "predator" else BREED_COOLDOWN
