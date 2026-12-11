@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools.Brain import (ACTIONS, OUTPUTS, VALUE_SCALE, read_senses, BASE_WIDTH, INPUT_SIZE, MAX_WIDTH, SENSES, Brain, choice_odds, depth_for, gene_senses,
+from tools.Brain import (ACTIONS, OUTPUTS, VALUE_SCALE, read_senses, BASE_WIDTH, BRAIN_MAX_WIDTH, INPUT_SIZE, MAX_WIDTH, SENSES, Brain, choice_odds, depth_for, gene_senses,
                          make_senses, width_for, BrainBatch)
 from tools.Genome import BODY_TRAITS, TEMPERAMENT, encode_dna
 
@@ -332,7 +332,7 @@ class BrainTests(unittest.TestCase):
     def test_malformed_brains_are_rejected(self):
         record = Brain.random(random.Random(7), 2).to_record()
         layers = record["layers"]
-        too_wide = Brain.random(random.Random(7), 1, MAX_WIDTH + 1).to_record()
+        too_wide = Brain.random(random.Random(7), 1, BRAIN_MAX_WIDTH + 1).to_record()
         for broken in ({**record, "layers": [{**layers[0], "weights": layers[0]["weights"][:3]}, layers[1]]},
                        {**record, "layers": [{**layers[0], "biases": "lots"}, layers[1]]},
                        {**record, "layers": [layers[0], {**layers[1], "weights": [[0.0] * 5] * BASE_WIDTH}]},

@@ -228,5 +228,32 @@ class GenomeTests(unittest.TestCase):
             genome_from_record({"ring": "12", "dot": "00000000"})
 
 
+    def test_brain_genes_come_whole_from_one_parent_now_and_then_a_step_and_ride_in_a_record(self):
+        import tools.Genome as genome
+        from tools.Simulation import brain_shape, brain_size_cost
+        from tools.WorldFile import _genome, _genome_from
+        plain = encode_dna("grazer")
+        mother, father = genome.with_brain_genes(plain, 3, -2), genome.with_brain_genes(plain, -1, 1)
+        rng = random.Random(5)
+        with patch.object(genome, "BRAIN_GENE_MUTATION", 0.0):
+            found = {genome.brain_genes(cross(mother, father, rng, mind_chance=0.0, body_chance=0.0)) for _ in range(400)}
+            self.assertEqual(found, {(3, -2), (-1, 1)})  # never one gene from each
+            self.assertEqual(genome.brain_genes(cross(mother, father, rng, body_chance=0.0, terrain_mutation=False)), (0, 0))
+        with patch.object(genome, "BRAIN_GENE_MUTATION", 1.0):
+            stepped = {genome.brain_genes(cross(mother, mother, rng, mind_chance=0.0, body_chance=0.0)) for _ in range(400)}
+            self.assertEqual(stepped, {(4, -2), (2, -2), (3, -1), (3, -3)})
+        self.assertEqual(genome_record(mother)["brain_genes"], [3, -2])
+        self.assertEqual(genome_from_record(genome_record(mother)), mother)
+        self.assertNotIn("brain_genes", genome_record(plain))
+        self.assertEqual(_genome(genome.with_brain_genes(plain, 2, -1))[24:], "02FF")  # as the C++ version writes it
+        self.assertEqual(_genome_from(_genome(mother)), mother)
+        depth, width = brain_shape(plain)
+        self.assertEqual(brain_shape(genome.with_brain_genes(plain, 2, 0)), (depth + 2, width))
+        self.assertEqual(brain_shape(genome.with_brain_genes(plain, -3, -7)), (1, 18))
+        self.assertEqual(brain_size_cost(plain), 0.0)
+        self.assertGreater(brain_size_cost(genome.with_brain_genes(plain, 15, 5)), 1.0)
+        self.assertLess(brain_size_cost(genome.with_brain_genes(plain, 0, -2)), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

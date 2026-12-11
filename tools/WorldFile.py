@@ -46,8 +46,8 @@ import numpy as np
 
 from tools import Rules
 from tools import Simulation as world
-from tools.Brain import ACTIONS, INPUT_SIZE, MAX_WIDTH, MEMORY_NEURONS, OUTPUTS, OUTSIDE_SENSES, SENSES, VALUE_SCALE, Brain, fresh_bias, SHOUT
-from tools.Genome import GENOME_VERSION, TEMPERAMENT, convert_v3
+from tools.Brain import ACTIONS, INPUT_SIZE, BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, MEMORY_NEURONS, OUTPUTS, OUTSIDE_SENSES, SENSES, VALUE_SCALE, Brain, fresh_bias, SHOUT
+from tools.Genome import BRAIN_GENE_SHIFT, GENOME_VERSION, TEMPERAMENT, brain_genes, convert_v3, with_brain_genes
 from tools.Insights import DeathTally
 from tools.Simulation import GEAR_KINDS
 
@@ -140,7 +140,7 @@ class _Reader:
         if record is None:
             return None
         at, depth, width = int(record["at"]), int(record["depth"]), int(record.get("width", OLD_WIDTH))
-        if depth < 1 or not 0 < width <= MAX_WIDTH:
+        if not 0 < depth <= BRAIN_MAX_DEPTH or not 0 < width <= BRAIN_MAX_WIDTH:
             raise ValueError("The world file holds a brain of no sensible shape.")
         sets = []
         for _ in range(2 if record["traced"] else 1):
@@ -200,7 +200,18 @@ class _Reader:
 
 
 def _genome(dna: int) -> str:
-    return f"{dna:024X}"
+    """24 hex digits, and 4 more for the brain genes (depth, then width, a byte each) when it has any."""
+    text = f"{dna & ((1 << BRAIN_GENE_SHIFT) - 1):024X}"
+    depth, width = brain_genes(dna)
+    return text + f"{depth & 0xFF:02X}{width & 0xFF:02X}" if (depth, width) != (0, 0) else text
+
+
+def _genome_from(text: str) -> int:
+    dna = int(text[:24], 16)
+    if len(text) == 28:
+        depth, width = int(text[24:26], 16), int(text[26:28], 16)
+        dna = with_brain_genes(dna, depth - 256 if depth >= 128 else depth, width - 256 if width >= 128 else width)
+    return dna
 
 
 def _mind(mind: Mapping[str, float]) -> list[float]:
@@ -373,7 +384,7 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
 
 def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False) -> Bitzkey:
     """A Bitzkey as saved; one saved before the terrain gene is terrestrial, as are the young it carries."""
-    genome = (lambda text: convert_v3(int(text, 16))) if before_terrain else (lambda text: int(text, 16))  # noqa: E731
+    genome = (lambda text: convert_v3(int(text, 16))) if before_terrain else _genome_from  # noqa: E731
     agent = Bitzkey(int(record["identifier"]), genome(record["dna"]), int(record["x"]), int(record["y"]),
                     mind=_mind_from(record["mind"]))
     agent.stamina = float(record.get("stamina", world.FULL_STAMINA))  # fresh, in a world saved before stamina
@@ -1077,7 +1088,7 @@ def _world_from(record: Mapping, numbers: _Reader, format_: int) -> Simulation:
         simulation.relief = {(index % simulation.width, index // simulation.width): int(kind) for index, kind in enumerate(relief) if kind in "12"}
         simulation.relief_grown = True
     simulation.grow_relief()  # a world saved before terrain has it now, the once, caves and all
-    simulation.seeds = [(x, y, convert_v3(int(dna, 16)) if before_terrain else int(dna, 16), generation, sown)
+    simulation.seeds = [(x, y, convert_v3(int(dna, 16)) if before_terrain else _genome_from(dna), generation, sown)
                         for x, y, dna, generation, sown, *_ in record["seeds"]]
     simulation.sowers = {(seed[0], seed[1], seed[4]): seed[5] for seed in record["seeds"] if len(seed) > 5}  # none in an older world
     simulation.insights.offered = {}
@@ -1093,7 +1104,7 @@ def _world_from(record: Mapping, numbers: _Reader, format_: int) -> Simulation:
     simulation.census.stride = record["census"]["stride"]
     if format_ == 1:
         simulation.census.snapshots = [(turn, tuple(alive)) for turn, alive in record["census"]["snapshots"]]
-        simulation.lineage = {identifier: int(dna, 16) for identifier, dna in enumerate(record["lineage"])}
+        simulation.lineage = {identifier: _genome_from(dna) for identifier, dna in enumerate(record["lineage"])}
         simulation.death_records = {identifier: Death(*death) for identifier, *death in record["death_records"]}
     else:
         simulation.census.snapshots = [(turn, tuple(numbers.whole(first, count).tolist()))

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from tools import Brain as brain
 from tools import Census as census
+from tools import Genome as genome
 from tools import Simulation as world
 
 
@@ -42,7 +43,8 @@ class Rule:
 
 _MODULES = {"TEMPERATURE": brain, "LESSON_LIMIT": brain, "FLAT_SPOT": brain, "MUTATION": brain, "TRACE_DECAY": brain, "SMART_TRACE_DECAY": brain,
             "HEADING_RELUCTANCE": brain, "GRAPH_TURNS": census,
-            "BRAIN_SKIPS": brain, "SKIP_MUTATION": brain, "SKIP_START": brain}
+            "BRAIN_SKIPS": brain, "SKIP_MUTATION": brain, "SKIP_START": brain,
+            "BRAIN_GENE_MUTATION": genome}
 
 # (key, label, hint, minimum, maximum, step) by group. A step that is an int makes a whole-number rule.
 _TABLE: dict[str, list[tuple]] = {
@@ -587,6 +589,8 @@ _TABLE: dict[str, list[tuple]] = {
          "inherited from the mother; 0: no child has them", 0.0, 1.0, 1.0),
         ("SKIP_MUTATION", "Skip mutation", "the chance a birth flips whether the child's brain has skips", 0.0, 0.5, 0.01),
         ("SKIP_START", "Skip start", "the share of their size a brain's layers after the first keep when it gains skips", 0.0, 1.0, 0.05),
+        ("BRAIN_GENE_MUTATION", "Brain gene mutation", "the chance a birth steps a brain gene, a layer deeper or shallower or five "
+         "neurons wider or narrower", 0.0, 0.5, 0.01),
         ("PREDATOR_FEAR", "Predator fear", "share of fear's effects a predator feels: dread, panic, keeping to its herd",
          0.0, 1.0, 0.05),
         ("PRIMAL_FREEZE", "Primal freeze", "chance an overcome animal freezes rather than flees, at the lowest intellect",

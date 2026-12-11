@@ -26,6 +26,8 @@ from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FI
                          MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense,
                          VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM,
                          OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, IMAGINED_BITS)
+from tools.Brain import BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, BRAIN_MIN_WIDTH, INPUT_SIZE, MAX_DEPTH, MAX_WIDTH, WIDTH_STEP
+from tools.Genome import brain_genes, with_brain_genes
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
                           inherit_mind,
                           ring_difference, social_difference, social_word, BODY_MUTATION_CHANCE, COLD_TOLERANCE,
@@ -1726,9 +1728,23 @@ def thinking_intellect(intellect: int, species: str) -> int:
 
 
 def brain_shape(dna: int) -> tuple[int, int]:
-    """The depth and width of a genome's brain, by its thinking intellect: deeper up to MAX_DEPTH, then wider."""
+    """The depth and width of a genome's brain, by its thinking intellect (deeper up to MAX_DEPTH, then wider), then its
+    brain genes, a layer and WIDTH_STEP neurons a step, from 1 to BRAIN_MAX_DEPTH deep and BRAIN_MIN_WIDTH to
+    BRAIN_MAX_WIDTH wide."""
     intellect = thinking_intellect(decode_temperament(dna)["intellect"], decode_body(dna)["species"])
-    return depth_for(intellect), width_for(intellect)
+    depth_gene, width_gene = brain_genes(dna)
+    return (max(1, min(BRAIN_MAX_DEPTH, depth_for(intellect) + depth_gene)),
+            max(BRAIN_MIN_WIDTH, min(BRAIN_MAX_WIDTH, width_for(intellect) + WIDTH_STEP * width_gene)))
+
+
+def brain_size_cost(dna: int) -> float:
+    """What its brain genes add to (or take from) a genome's brain hunger, in the units where intellect 0 to 7 spans 1:
+    the weights its brain holds beyond intellect's own shape, over the weights between the smallest and largest."""
+    def weights(depth: int, width: int) -> float:
+        return float(INPUT_SIZE * width + (depth - 1) * width * width + depth * width + width * len(OUTPUTS) + len(OUTPUTS))
+    plain = with_brain_genes(dna, 0, 0)
+    return ((weights(*brain_shape(dna)) - weights(*brain_shape(plain)))
+            / (weights(MAX_DEPTH, MAX_WIDTH) - weights(depth_for(0), width_for(0))))
 
 
 def evolved(parent: int, child: int) -> int:
@@ -2603,7 +2619,10 @@ class Bitzkey:
             return body
         body *= 1 + SIZE_HUNGER * self.physique("size") ** 2  # a large body is hungry work (Size hunger)
         cost = BRAIN_COST * (PREDATOR_BRAIN_COST if self.species == "predator" else 1.0)
-        burn = body * (1 + cost * self.inborn["intellect"] / TRAIT_MAX)
+        thinking = self.inborn["intellect"] / TRAIT_MAX
+        if brain_genes(self.dna) != (0, 0):
+            thinking += brain_size_cost(self.dna)  # a brain its genes made bigger or smaller
+        burn = body * max(0.0, 1 + cost * thinking)
         return burn * (1 + FLIGHT_HUNGER) if self.terrain == "avian" else burn  # flight is hungry work
 
     @property

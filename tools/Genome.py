@@ -52,6 +52,28 @@ MIND_MUTATION_ROLLS = 3     # mind mutations a birth may carry, each with the mi
 BODY_MUTATION_CHANCE = 0.25  # one bit of the ring flips
 SPECIES_REROLL = 0.5  # a body mutation landing on the species is moved to another bit, rolled afresh, this often
 TERRAIN_MUTATION_SHARE = 1 / 32  # a birth's chance of its terrain moving a step, as a share of its body mutation chance
+# Brain genes: above the social background, a signed byte of depth steps then one of width steps (5 neurons), moving a
+# brain off the shape inborn intellect gives (the open ceiling). A child takes both from one parent, at random, and
+# BRAIN_GENE_MUTATION of births step one of them up or down, within these bounds. As the C++ version's Dna.
+BRAIN_GENE_MUTATION = 0.02
+BRAIN_GENE_SHIFT = 96
+DEPTH_GENE_MIN, DEPTH_GENE_MAX = -3, 15
+WIDTH_GENE_MIN, WIDTH_GENE_MAX = -7, 5
+
+
+def _signed(byte: int) -> int:
+    return byte - 256 if byte >= 128 else byte
+
+
+def brain_genes(dna: int) -> tuple[int, int]:
+    """Its brain genes, (depth steps, width steps); (0, 0) is intellect's shape exactly."""
+    return _signed((dna >> BRAIN_GENE_SHIFT) & 0xFF), _signed((dna >> (BRAIN_GENE_SHIFT + 8)) & 0xFF)
+
+
+def with_brain_genes(dna: int, depth: int, width: int) -> int:
+    return (dna & ((1 << BRAIN_GENE_SHIFT) - 1)) | (depth & 0xFF) << BRAIN_GENE_SHIFT | (width & 0xFF) << (BRAIN_GENE_SHIFT + 8)
+
+
 VOICE_MUTATION_SHARE = 0.5  # a birth's chance of its voice stepping one up or down, as a share of its body mutation chance
 NOCTURNAL = 1 << 34  # the species trait's third bit: active by night
 SPARE_BITS = 0xC0000000  # the dot's two bits that hold no mind trait: the tolerance flags
@@ -332,6 +354,18 @@ def cross(first: int, second: int, rng: random.Random, mind: Mapping[str, float]
     if terrain_mutation and rng.random() < body_chance * VOICE_MUTATION_SHARE:  # its voice a step higher or lower
         voice = max(0, min(VOICE_MAX, decode_voice(child) + (1 if rng.random() < 0.5 else -1)))
         child = (child & ~(VOICE_MAX << VOICE_SHIFT)) | voice << VOICE_SHIFT
+    if terrain_mutation:  # the brain genes, both from one parent, now and then a step
+        genes = brain_genes(first)
+        if genes != brain_genes(second) and rng.random() >= 0.5:
+            genes = brain_genes(second)
+        depth, width = genes
+        if rng.random() < BRAIN_GENE_MUTATION:
+            step = 1 if rng.random() < 0.5 else -1
+            if rng.random() < 0.5:
+                depth = max(DEPTH_GENE_MIN, min(DEPTH_GENE_MAX, depth + step))
+            else:
+                width = max(WIDTH_GENE_MIN, min(WIDTH_GENE_MAX, width + step))
+        child = with_brain_genes(child, depth, width)
     return child
 
 
@@ -341,7 +375,7 @@ def cross(first: int, second: int, rng: random.Random, mind: Mapping[str, float]
 
 def genome_record(dna: int) -> dict:
     return {"version": GENOME_VERSION, "ring": f"{body_word(dna):08X}", "dot": f"{mind_word(dna):08X}",
-            "social": f"{social_word(dna):08X}"}
+            "social": f"{social_word(dna):08X}", **({"brain_genes": list(brain_genes(dna))} if brain_genes(dna) != (0, 0) else {})}
 
 
 def genome_from_record(record: dict) -> int:
@@ -362,7 +396,14 @@ def genome_from_record(record: dict) -> int:
     if version == 2:
         return convert_v2(dna)
     whole = words[2] << SOCIAL_SHIFT | dna
-    return convert_v3(whole) if version == 3 else whole
+    whole = convert_v3(whole) if version == 3 else whole
+    if "brain_genes" in record:  # [depth, width] steps beyond intellect's brain
+        genes = record["brain_genes"]
+        if not isinstance(genes, list) or len(genes) != 2 or not all(isinstance(g, int) and not isinstance(g, bool) for g in genes):
+            raise ValueError('"brain_genes" must be two whole numbers, depth and width.')
+        whole = with_brain_genes(whole, max(DEPTH_GENE_MIN, min(DEPTH_GENE_MAX, genes[0])),
+                                 max(WIDTH_GENE_MIN, min(WIDTH_GENE_MAX, genes[1])))
+    return whole
 
 
 def record_version(record: dict) -> int:

@@ -385,7 +385,12 @@ def read_senses(inputs: np.ndarray) -> np.ndarray:
 MAX_DEPTH = 4      # hidden layers: one for each point of inborn intellect, at least one and up to this many
 BASE_WIDTH = 38    # neurons in each hidden layer, up to an intellect of MAX_DEPTH
 WIDTH_STEP = 5     # neurons more in each layer for each point of intellect beyond MAX_DEPTH
-MAX_WIDTH = BASE_WIDTH + WIDTH_STEP * (TRAIT_MAX - MAX_DEPTH)
+MAX_WIDTH = BASE_WIDTH + WIDTH_STEP * (TRAIT_MAX - MAX_DEPTH)  # the widest intellect alone gives
+# The open ceiling: brain genes (see Genome) carry a brain beyond intellect's shape, as deep as BRAIN_MAX_DEPTH and
+# from BRAIN_MIN_WIDTH to BRAIN_MAX_WIDTH neurons a layer.
+BRAIN_MAX_DEPTH = 16
+BRAIN_MIN_WIDTH = 18
+BRAIN_MAX_WIDTH = 64
 FLAT_SPOT = 0.1  # added to each hidden neuron's slope when it learns, so one pinned at either end of tanh still learns a little
 # Skip connections: a brain with skips has each hidden layer after the first add its work to what it was given,
 # h + tanh(W h + b), rather than replace it, so a layer with nothing to add passes the signal on and a lesson's error
@@ -917,8 +922,8 @@ class Brain:
             raise ValueError("The brain has no hidden layers.")
         width = len(layers[0][0])
         for index, (weights, biases) in enumerate(layers):
-            if len(weights) != width or len(biases) != width or not 0 < width <= MAX_WIDTH:
-                raise ValueError(f"The brain has {len(weights)} neurons in a layer; this version uses up to {MAX_WIDTH}, "
+            if len(weights) != width or len(biases) != width or not 0 < width <= BRAIN_MAX_WIDTH:
+                raise ValueError(f"The brain has {len(weights)} neurons in a layer; this version uses up to {BRAIN_MAX_WIDTH}, "
                                  "the same in every layer.")
             reads = len(senses) if index == 0 else width
             if any(len(row) != reads for row in weights):
