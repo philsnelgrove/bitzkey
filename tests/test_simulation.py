@@ -534,10 +534,12 @@ class SimulationTests(unittest.TestCase):
             self.assertEqual(grazer.last_comfort, 0.4)
             grazer.last_wellbeing = self.simulation._wellbeing(grazer)
             held, boredom = list(grazer.held), grazer.boredom  # what it held and felt as it sensed, before its choice changed them
+            unsure, surprised = grazer.unsure, grazer.surprised_u  # and its self-model's senses, which its choice moves too
             self.simulation._think(grazer)  # just as comfortable: no success or failure in that
         (agent, target, outcome, _), = learn.call_args.args[1]  # the batch's one lesson: (agent, target, outcome, call target)
         self.assertIs(agent, grazer)
         grazer.held, grazer.boredom = held, boredom
+        grazer.unsure, grazer.surprised_u = unsure, surprised
         values = grazer.brain.values(self.simulation._sense(grazer)[0])
         best = max(values[option] for option in self.simulation._sense(grazer)[1])
         self.assertAlmostEqual(target, Simulation._discount(grazer) * best)
