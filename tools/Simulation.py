@@ -1112,7 +1112,7 @@ MAX_PREDATOR_SIGHT = 3
 HUNT_STEPS = 1      # and chase it this many more steps a turn
 PRIMAL_FEAR = 1.0
 PREDATOR_INTELLIGENCE = 2.0  # a predator's intellect counts this many times over in all it does, up to the full range
-BRAIN_COST = 0.15  # an animal's hunger burns this much faster at the highest inborn intellect, in proportion below
+BRAIN_COST = 0.1  # an animal's hunger burns this much faster at the highest inborn intellect, in proportion below
 PREDATOR_BRAIN_COST = 0.5  # the share of that brain cost a predator pays: meat affords a big brain
 # Life history (evolving brains, step 2): a bigger inborn brain buys a longer, more teachable childhood and pays for it
 # in slower breeding, each in proportion to inborn intellect, the brightest at the full amount, 0 turning it off.
@@ -1739,9 +1739,10 @@ def brain_shape(dna: int) -> tuple[int, int]:
 
 def brain_size_cost(dna: int) -> float:
     """What its brain genes add to (or take from) a genome's brain hunger, in the units where intellect 0 to 7 spans 1:
-    the weights its brain holds beyond intellect's own shape, over the weights between the smallest and largest."""
+    the neurons its brain holds beyond intellect's own shape (a real brain's upkeep goes by its neurons, not its
+    connections), over the neurons between the smallest and largest."""
     def weights(depth: int, width: int) -> float:
-        return float(INPUT_SIZE * width + (depth - 1) * width * width + depth * width + width * len(OUTPUTS) + len(OUTPUTS))
+        return float(depth * width)
     plain = with_brain_genes(dna, 0, 0)
     return ((weights(*brain_shape(dna)) - weights(*brain_shape(plain)))
             / (weights(MAX_DEPTH, MAX_WIDTH) - weights(depth_for(0), width_for(0))))
@@ -2624,6 +2625,27 @@ class Bitzkey:
             thinking += brain_size_cost(self.dna)  # a brain its genes made bigger or smaller
         burn = body * max(0.0, 1 + cost * thinking)
         return burn * (1 + FLIGHT_HUNGER) if self.terrain == "avian" else burn  # flight is hungry work
+
+    @property
+    def brain_load(self) -> float:
+        """What its brain adds to its burn once grown, a share (Brain cost)."""
+        if self.species == "plant":
+            return 0.0
+        thinking = self.inborn["intellect"] / TRAIT_MAX
+        if brain_genes(self.dna) != (0, 0):
+            thinking += brain_size_cost(self.dna)
+        return BRAIN_COST * (PREDATOR_BRAIN_COST if self.species == "predator" else 1.0) * thinking
+
+    def burn_now(self) -> float:
+        """A turn's burn as it is now: an infant's brain is still growing, its cost rising from none at birth to the
+        full amount at the end of its infancy."""
+        load = self.brain_load
+        if load == 0 or not self.infant:
+            return self.burn
+        grown = max(0.0, 1 + load)
+        if grown == 0:
+            return self.burn
+        return self.burn * max(0.0, 1 + load * min(1.0, self.age / self.infancy)) / grown
 
     @property
     def might(self) -> float:
@@ -5001,7 +5023,7 @@ class Simulation:
             hungrier = steps > 0 and (not plant or here < agent.climate[0])  # out of its temperature; a plant, too hot
             share = agent.exposure_share(here)  # less for the hardy
             # The extra food it needs rises with the weather's turning, to the full amount a step away.
-            burn = agent.burn * (1 + (CLIMATE_HUNGER - 1) * share * min(1.0, steps) if hungrier else 1)
+            burn = agent.burn_now() * (1 + (CLIMATE_HUNGER - 1) * share * min(1.0, steps) if hungrier else 1)
             agent.hunger = min(100.0, agent.hunger + agent.digest(burn))  # meat lasts; hunger stops at full
             if agent.cooldown:
                 agent.cooldown -= 1

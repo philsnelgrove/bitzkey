@@ -577,7 +577,7 @@ _TABLE: dict[str, list[tuple]] = {
          0, 7, 1),
         ("PREDATOR_INTELLIGENCE", "Predator intelligence", "times over a predator's intellect counts, up to the full range",
          1.0, 5.0, 0.1),
-        ("BRAIN_COST", "Brain cost", "how much faster the brightest animal's hunger burns than the dullest's", 0.0, 1.0, 0.01),
+        ("BRAIN_COST", "Brain cost", "how much faster the brightest grown animal's hunger burns than the dullest's (an infant's brain cost grows in over its infancy)", 0.0, 1.0, 0.01),
         ("PREDATOR_BRAIN_COST", "Predator brain cost", "the share of the brain cost a predator pays", 0.0, 1.0, 0.05),
         ("BRAIN_CHILDHOOD", "Brain childhood", "how much longer again the brightest animal's infancy lasts: nursed, herding, "
          "feeble, not yet breeding", 0.0, 5.0, 0.1),
