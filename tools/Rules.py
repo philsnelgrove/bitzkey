@@ -589,6 +589,7 @@ _TABLE: dict[str, list[tuple]] = {
          "inherited from the mother; 0: no child has them", 0.0, 1.0, 1.0),
         ("SKIP_MUTATION", "Skip mutation", "the chance a birth flips whether the child's brain has skips", 0.0, 0.5, 0.01),
         ("SKIP_START", "Skip start", "the share of their size a brain's layers after the first keep when it gains skips", 0.0, 1.0, 0.05),
+        ("BRAIN_LAYER_COST", "Brain layer cost", "the share of its neurons each layer past the first costs in hunger, a brain's width in full", 0.0, 1.0, 0.05),
         ("BRAIN_GENE_MUTATION", "Brain gene mutation", "the chance a birth steps a brain gene, a layer deeper or shallower or five "
          "neurons wider or narrower", 0.0, 0.5, 0.01),
         ("PREDATOR_FEAR", "Predator fear", "share of fear's effects a predator feels: dread, panic, keeping to its herd",
@@ -656,6 +657,7 @@ _TABLE: dict[str, list[tuple]] = {
         ("GARB_REGARD", "Garb regard", "how much of a deed's weight each turn's sight of a garb has on regard", 0.0, 1.0, 0.01),
         ("LIE_DISREGARD", "Lie disregard", "disregard for one seen fleeing a fight in a garb, as a share of the regard its garb had won, which is lost too", 0.0, 3.0, 0.1),
         ("ENVY_LEVEL", "Envy level", "share of its own kind, ranked by moodiness or dominance, that envies no one: 0.75 leaves the top quarter envious; 1 for none", 0.0, 1.0, 0.05),
+        ("GEAR_SENSE", "Gear sense", "the raw gear test: 0 envy (its possessions weighed against the best it sees, for it); 1 raw (no envy; its own and a neighbour's gear sensed bare, any comparing its brain's own); 2 neither", 0, 2, 1),
         ("ENVY_UNEASE", "Envy unease", "unease of seeing possessions better than its own, by how much better, at the most envious", 0.0, 3.0, 0.05),
         ("ENVY_JOY", "Envy joy", "gladness of the envious at gaining a better possession, by how much better", 0.0, 3.0, 0.05),
         ("FOE_LEVEL", "Foe level", "disregard beyond which one is a foe, times 0.5 plus half the beholder's empathy and sociability together", 0.0, 1.0, 0.05),

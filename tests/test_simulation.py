@@ -1628,11 +1628,20 @@ class NewTraitTests(unittest.TestCase):
         bright.age = bright.infancy + 1
         self.assertEqual(bright.burn_now(), bright.burn)
 
+    def test_the_raw_gear_test_claims_any_possession_and_senses_bare_facts(self):
+        import tools.Simulation as sim
+        from tools.Brain import GEAR_SENSES, SENSES
+        self.assertEqual(SENSES[GEAR_SENSES:GEAR_SENSES + 5], ("my_weapon", "my_armour", "their_weapon", "their_armour", "their_hide"))
+        owner = self.simulation._add_agent(encode_dna("omnivore", size=3), 5, 5)
+        owner.weapon = sim.BONE_AXE
+        self.assertEqual(sim.Simulation._best_possession(owner), sim.WEAPON_POSSESSION)
+        self.assertEqual(sim.GEAR_SENSE, 0)
+
     def test_a_brains_size_costs_by_its_neurons(self):
         from tools.Simulation import brain_size_cost
         import tools.Genome as genome
         plain = encode_dna("grazer", intellect=0)
-        self.assertAlmostEqual(brain_size_cost(genome.with_brain_genes(plain, 1, 0)), 38 / 174)
+        self.assertAlmostEqual(brain_size_cost(genome.with_brain_genes(plain, 1, 0)), 0.25 * 38 / 174)  # a layer at BRAIN_LAYER_COST
         self.assertAlmostEqual(brain_size_cost(genome.with_brain_genes(plain, 0, 1)), 5 / 174)
 
     def test_weak_grazers_cannot_strike_back(self):

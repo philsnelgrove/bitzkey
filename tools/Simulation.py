@@ -25,7 +25,7 @@ from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FI
                          choice_odds, depth_for, gene_senses, imagined_call, imagining, make_senses, memory_after, width_for,
                          MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense,
                          VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM,
-                         OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, IMAGINED_BITS)
+                         OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, IMAGINED_BITS)
 from tools.Brain import BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, BRAIN_MIN_WIDTH, INPUT_SIZE, MAX_DEPTH, MAX_WIDTH, WIDTH_STEP
 from tools.Genome import brain_genes, with_brain_genes
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
@@ -1112,6 +1112,7 @@ MAX_PREDATOR_SIGHT = 3
 HUNT_STEPS = 1      # and chase it this many more steps a turn
 PRIMAL_FEAR = 1.0
 PREDATOR_INTELLIGENCE = 2.0  # a predator's intellect counts this many times over in all it does, up to the full range
+BRAIN_LAYER_COST = 0.25  # the share of its neurons a layer its genes add costs, the first layer in full
 BRAIN_COST = 0.1  # an animal's hunger burns this much faster at the highest inborn intellect, in proportion below
 PREDATOR_BRAIN_COST = 0.5  # the share of that brain cost a predator pays: meat affords a big brain
 # Life history (evolving brains, step 2): a bigger inborn brain buys a longer, more teachable childhood and pays for it
@@ -1368,6 +1369,10 @@ PREDATOR_COOKED_FRUIT = 0.5
 SKINNING_JOY, HIDE_WARMTH, HIDE_ARMOUR_SHARE = 1.0, 1.0, 0.5
 WARRIOR_GARB, PRESTIGE_GARB, GARB_REGARD, LIE_DISREGARD = 0.5, 1.0, 0.05, 1.0
 ENVY_LEVEL, ENVY_UNEASE, ENVY_JOY = 0.75, 0.5, 1.0  # the levels are shares of its kind, ranked each turn
+# The raw gear test (see the C++ version's /probe/gear_compare): 0 envy, as ever; 1 raw, no envy sensed or felt, one beside
+# it with anything to claim from, and the bare facts sensed (its own weapon and armour, the claimed-from's weapon, armour
+# and hide), any comparing left to its brain; 2 neither, no envy and no facts.
+GEAR_SENSE = 0
 # Foes, victory, cowardice, gifts and theft, as the C++ version's (see there). A fight over a possession lasts until one
 # flees or falls to half its health; those who see it hold the taker a foe meanwhile, or a friend if its victim is theirs.
 FOE_LEVEL, VICTORY_REGARD, FOE_DEFEAT_REGARD, COWARD_DISREGARD = 0.5, 0.3, 0.3, 0.3
@@ -1740,12 +1745,13 @@ def brain_shape(dna: int) -> tuple[int, int]:
 def brain_size_cost(dna: int) -> float:
     """What its brain genes add to (or take from) a genome's brain hunger, in the units where intellect 0 to 7 spans 1:
     the neurons its brain holds beyond intellect's own shape (a real brain's upkeep goes by its neurons, not its
-    connections), over the neurons between the smallest and largest."""
+    connections), each layer past the first counted at BRAIN_LAYER_COST of its neurons, over the neurons between the
+    smallest and largest."""
     def weights(depth: int, width: int) -> float:
-        return float(depth * width)
+        return width * (1 + BRAIN_LAYER_COST * (depth - 1))
     plain = with_brain_genes(dna, 0, 0)
     return ((weights(*brain_shape(dna)) - weights(*brain_shape(plain)))
-            / (weights(MAX_DEPTH, MAX_WIDTH) - weights(depth_for(0), width_for(0))))
+            / float(MAX_DEPTH * MAX_WIDTH - depth_for(0) * width_for(0)))
 
 
 def evolved(parent: int, child: int) -> int:
@@ -3253,6 +3259,16 @@ class Simulation:
         if possession == WAGON_GOOD:
             return 1 if agent.wagon >= 0 else 0
         return 1 if agent.armour_worn else 0
+
+    @classmethod
+    def _best_possession(cls, owner: Bitzkey) -> int | None:
+        """The kind of possession owner has most worth having, on the game's own scale, if any."""
+        best, most = None, 0
+        for possession in (HIDE_POSSESSION, WEAPON_POSSESSION, ARMOUR_POSSESSION, BOW_POSSESSION, WAGON_GOOD):
+            worth = cls._value_of(owner, possession)
+            if worth > most:
+                best, most = possession, worth
+        return best
 
     @classmethod
     def _better_possession(cls, taker: Bitzkey, owner: Bitzkey) -> int | None:
@@ -6303,7 +6319,7 @@ class Simulation:
                 and (self._hide_from(dressable) > agent.hide or agent.load < agent.capacity)):  # to wear, or carry
             available.add("skin")
         envied = 0.0  # how much better the best possessions it sees are than its own
-        if envy > 0:
+        if GEAR_SENSE == 0 and envy > 0:  # none sensed or felt in the raw gear test
             mine = self._possessions_as(agent, agent)  # each weighed by its own desires
             envied = max([self._possessions_as(other, agent) - mine for other in self._nearby(agent, sight) if other is not agent and other.alive and other.species != "plant"], default=0.0)
             envied = max(0.0, envied)
@@ -6320,7 +6336,7 @@ class Simulation:
                 if other is agent or not other.alive or other.species == "plant" or other.infant:
                     continue
                 if taker and claim_from is None and self._fight_of(other.identifier) is None:
-                    better = self._better_possession(agent, other)
+                    better = self._best_possession(other) if GEAR_SENSE == 1 else self._better_possession(agent, other)
                     if better is not None:
                         claim_from, claim = other, better
                 if giver and gift_to is None and self._is_friend(agent, other):
@@ -6587,6 +6603,13 @@ class Simulation:
         senses[AGENCY_SENSE] = agent.agency if AGENCY > 0 else 0.0
         senses[AGENCY_SENSE + 1] = agent.surprised_u
         senses[AGENCY_SENSE + 2] = agent.unsure
+        if GEAR_SENSE == 1:  # the raw gear: the bare facts, its own and the claimed-from's, never weighed against each other
+            senses[GEAR_SENSES] = self._value_of(agent, WEAPON_POSSESSION) / 2
+            senses[GEAR_SENSES + 1] = self._value_of(agent, ARMOUR_POSSESSION)
+            if claim_from is not None:
+                senses[GEAR_SENSES + 2] = self._value_of(claim_from, WEAPON_POSSESSION) / 2
+                senses[GEAR_SENSES + 3] = self._value_of(claim_from, ARMOUR_POSSESSION)
+                senses[GEAR_SENSES + 4] = claim_from.hide / 3
         if agent.schema_turn == self.turn - 1:
             for kind in range(FOCUS_KINDS):
                 senses[AGENCY_SENSE + 3 + kind] = agent.schema[kind]

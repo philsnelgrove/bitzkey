@@ -296,9 +296,14 @@ SENSES = (
     # As the C++ version's.
     "agency", "surprised", "unsure",
     *(f"schema_{kind}_sensed" for kind in ("danger", "food", "company", "things")),
+    # The raw gear (see GEAR_SENSE, 1 only, else 0): its own weapon and armour, and the weapon, armour and hide of the one
+    # beside it it could demand or steal from, each on the game's own scale, never weighed against each other.
+    # As the C++ version's.
+    "my_weapon", "my_armour", "their_weapon", "their_armour", "their_hide",
 )
 INPUT_SIZE = len(SENSES)
 HEARD_WISH_SENSE = SENSES.index("heard_wish_near")
+GEAR_SENSES = SENSES.index("my_weapon")  # then "my_armour", "their_weapon", "their_armour", "their_hide" (see GEAR_SENSE)
 AGENCY_SENSE = SENSES.index("agency")  # then "surprised", "unsure" and the schema's four (see SELF_FORESIGHT)
 MEMORY_SENSE = SENSES.index("memory_1")  # the first sense of what the memory held
 IMAGINED_SENSE = SENSES.index("imagined_1")
@@ -367,7 +372,8 @@ SPARSE_SENSES = frozenset((
     *(f"goal_{thing}" for thing in OUTSIDE_THINGS), "goal_one", *(f"goal_deed_{action}" for action in ACTIONS), "meant", "meant_closeness", "named", "named_closeness", "named_me", *(f"meant_{action}" for action in ACTIONS),
     *(f"heard_{place}_{sound}" for place in ("fourth", "fifth", "sixth") for sound in range(1, 6)),
     *(f"{side}_unit_{place}_{kind}" for side in ("said", "heard") for place in range(1, 5) for kind in UNIT_KIND_NAMES),
-    *(f"heard_{wish}" for wish in WISHES)))
+    *(f"heard_{wish}" for wish in WISHES),
+    "my_weapon", "my_armour", "their_weapon", "their_armour", "their_hide"))
 _READ_SCALE = np.array([1.0 if name in SIGNED_SENSES else 2.0 for name in SENSES])
 _READ_SHIFT = np.array([0.0 if name in SIGNED_SENSES or name in SPARSE_SENSES else -1.0 for name in SENSES])
 
