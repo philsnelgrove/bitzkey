@@ -21,11 +21,11 @@ import numpy as np
 from tools.Brain import _READ_SCALE, _READ_SHIFT  # how a brain reads each sense, to undo it
 import tools.Brain as brain_rules  # its rules, as they now stand
 from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FIRST_CALL, MAX_SOUNDS, sound_output, FORESEEN, FORESIGHT, MEMORY_GATES, MEMORY_NEURONS, OUTPUTS, SENSES, SILENT, Brain, BrainBatch, call_output,
-                         OUTSIDE, OUTSIDE_FORESEEN, OUTSIDE_SENSES, VOICE_SENSES, utterance_sense, WISH, WISHES, HEARD_WISH_SENSE, WISH_BREED, WISH_ATTACK_THAT, WISH_FEED, WISH_DEFEND, WISH_BUILD, WISH_FLEE, OUTSIDE_THINGS, POINT, POINTED_SENSE, GOAL_SENSE, GOAL_NEED_SENSE, GOAL_DESIRE_SENSE, GOAL_THING_SENSE, GOAL_ONE_SENSE, GOAL_DEED_SENSE, MEANT_SENSE, NAMED_SENSE, MEANT_DEED_SENSE, utterance2_sense, word2_output, ATTEND, ATTEND_YES, ATTEND_NO, POINT_ONE, POINT_ONE_THING, POINT_SELF, POINT_SELF_THING, point_output,
+                         OUTSIDE, OUTSIDE_FORESEEN, OUTSIDE_SENSES, VOICE_SENSES, utterance_sense, WISH, WISHES, HEARD_WISH_SENSE, WISH_BREED, WISH_REST, WISH_EAT, WISH_TRADE, WISH_FIGHT, WISH_ATTACK_THAT, WISH_FEED, WISH_DEFEND, WISH_BUILD, WISH_FLEE, OUTSIDE_THINGS, POINT, POINTED_SENSE, GOAL_SENSE, GOAL_NEED_SENSE, GOAL_DESIRE_SENSE, GOAL_THING_SENSE, GOAL_ONE_SENSE, GOAL_DEED_SENSE, MEANT_SENSE, NAMED_SENSE, MEANT_DEED_SENSE, utterance2_sense, word2_output, ATTEND, ATTEND_YES, ATTEND_NO, POINT_ONE, POINT_ONE_THING, POINT_SELF, POINT_SELF_THING, point_output,
                          choice_odds, depth_for, gene_senses, imagined_call, imagining, make_senses, memory_after, width_for,
                          MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense,
                          VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM,
-                         OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, IMAGINED_BITS)
+                         OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, WORD_KEPT_SENSE, IMAGINED_BITS)
 from tools.Brain import BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, BRAIN_MIN_WIDTH, INPUT_SIZE, MAX_DEPTH, MAX_WIDTH, WIDTH_STEP
 from tools.Genome import brain_genes, with_brain_genes
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
@@ -826,6 +826,19 @@ DIALECT_LEARN = 0.5
 TRUST_SLOTS = 6
 TRUST_RATE = 0.2
 TRUST_WEIGHT = 0.5
+# Kept word, misjudged fights, its own store and knowing what it does not know (the user's design): as the C++ version's
+# PROMISE_TURNS, WORD_KEPT_RATE, FIGHT_DEFEAT, FIGHTS_WON_RATE, STASH_MEMORY and UNSURE_HEED.
+PROMISE_TURNS = 10
+WORD_KEPT_RATE = 0.1
+FIGHT_DEFEAT = 1.0
+FIGHTS_WON_RATE = 0.2
+STASH_MEMORY = 2000
+UNSURE_HEED = 1.0
+
+
+def own_to_do(wish: int) -> bool:
+    """A wish that is the wisher's own to do, so a word given (see PROMISE_TURNS)."""
+    return wish in (WISH_FLEE, WISH_REST, WISH_EAT, WISH_TRADE, WISH_FIGHT, WISH_BUILD, WISH_ATTACK_THAT, WISH_DEFEND)
 
 
 def other_dialect(hearer, speaker) -> bool:
@@ -1112,7 +1125,7 @@ MAX_PREDATOR_SIGHT = 3
 HUNT_STEPS = 1      # and chase it this many more steps a turn
 PRIMAL_FEAR = 1.0
 PREDATOR_INTELLIGENCE = 2.0  # a predator's intellect counts this many times over in all it does, up to the full range
-BRAIN_LAYER_COST = 0.25  # the share of its neurons a layer its genes add costs, the first layer in full
+BRAIN_LAYER_COST = 0.1  # the share of its neurons a layer its genes add costs, the first layer in full
 BRAIN_COST = 0.1  # an animal's hunger burns this much faster at the highest inborn intellect, in proportion below
 PREDATOR_BRAIN_COST = 0.5  # the share of that brain cost a predator pays: meat affords a big brain
 # Life history (evolving brains, step 2): a bigger inborn brain buys a longer, more teachable childhood and pays for it
@@ -2179,6 +2192,15 @@ class Bitzkey:
     trust_who: list = field(default_factory=lambda: [-1] * 6)
     trust: list = field(default_factory=lambda: [0.0] * 6)
     trust_seen: list = field(default_factory=lambda: [0] * 6)
+    # Kept word (see PROMISE_TURNS): the wish given (-1 none), when, 0 pending / 1 kept / 2 broken, its record (saved);
+    # as a hearer, whose word it holds and from when. And its record of winning fights (see FIGHT_DEFEAT; saved).
+    promise_wish: int = -1
+    promise_turn: int = -1
+    promise_state: int = 0
+    word_kept: float = 0.5
+    heard_promise_from: int = -1
+    heard_promise_turn: int = -1
+    fights_won: float = 0.5
     wish_recognised: bool = False
     wish_said_turn: int = -1  # see WISH_THING
     pair_turn: int = -1
@@ -3022,6 +3044,7 @@ class Simulation:
         self.next_realm = 0
         self._cuts: dict[str, tuple[float, float, float]] = {}  # each species' envy, take and give cuts, ranked each turn
         self._fights_begun: list[list] = []
+        self.promise_tally: dict = {}  # words given, by the speaker's species: kept, broken, judged (see PROMISE_TURNS); since load
         self.road_work: dict[tuple[int, int], int] = {}  # turns laid on each unfinished road
         self.site_turns: dict[tuple[int, int], int] = {}  # the turn each site was last built on
         self.site_stone: dict[tuple[int, int], int] = {}  # how many of a site's units are stone, the rest wood
@@ -3491,6 +3514,10 @@ class Simulation:
                     going.append(fight)
                 continue
             winner = thief if loser is victim else victim
+            winner.fights_won += FIGHTS_WON_RATE * (1.0 - winner.fights_won)  # its record of winning (see FIGHT_DEFEAT)
+            loser.fights_won -= FIGHTS_WON_RATE * loser.fights_won
+            if loser is thief:
+                loser.reward -= FIGHT_DEFEAT  # it began this, and misjudged it
             if fight[2] == CHALLENGE_FIGHT:  # a challenge for leadership: nothing handed over
                 challenges.append((winner, loser, thief, victim))
                 won.append((winner, loser))
@@ -5844,6 +5871,8 @@ class Simulation:
                 if INTENT > 0 and agent.call >= FIRST_CALL:  # with Intent, the wish it values most as it calls
                     ready = agent.can_breed
                     agent.intent = self.choose_wish(agent, calls_valued, bool(situation.get("panic")))
+                    if PROMISE_TURNS > 0 and own_to_do(agent.intent):  # a word given (see PROMISE_TURNS)
+                        agent.promise_wish, agent.promise_turn, agent.promise_state = agent.intent, self.turn, 0
                     if agent.intent == WISH_BREED and not ready and UNREADY_BREED_CALL > 0:
                         agent.reward -= UNREADY_BREED_CALL  # see UNREADY_BREED_CALL
                 if POINTING > 0 and agent.call >= FIRST_CALL:  # and what it points at, by its brain's odds, as it picks a sound
@@ -6023,6 +6052,7 @@ class Simulation:
                 self._act(agent, action, situation)
         self._settle_fights()
         self._settle_help()
+        self._settle_promises()
         self._learn_witnessed()
 
     def _survey(self, agent: Bitzkey) -> None:
@@ -6603,6 +6633,8 @@ class Simulation:
         senses[AGENCY_SENSE] = agent.agency if AGENCY > 0 else 0.0
         senses[AGENCY_SENSE + 1] = agent.surprised_u
         senses[AGENCY_SENSE + 2] = agent.unsure
+        senses[WORD_KEPT_SENSE] = agent.word_kept if PROMISE_TURNS > 0 else 0.0
+        senses[WORD_KEPT_SENSE + 1] = agent.fights_won
         if GEAR_SENSE == 1:  # the raw gear: the bare facts, its own and the claimed-from's, never weighed against each other
             senses[GEAR_SENSES] = self._value_of(agent, WEAPON_POSSESSION) / 2
             senses[GEAR_SENSES + 1] = self._value_of(agent, ARMOUR_POSSESSION)
@@ -6735,6 +6767,8 @@ class Simulation:
                 held = True
             if TRUST_WEIGHT > 0 and held and caller.intent >= 0:
                 judge_speaker(agent, caller.identifier, agent.wish_recognised)
+            if held and PROMISE_TURNS > 0 and caller.promise_wish >= 0 and caller.promise_turn == caller.call_turn:
+                agent.heard_promise_from, agent.heard_promise_turn = caller.identifier, caller.promise_turn  # its word, held
             if caller.intent >= 0:  # what it wished, to judge this one's deeds against for a while
                 agent.wish_heard_from, agent.wish_heard_turn = caller.identifier, self.turn
                 agent.wish_heard_wish, agent.wish_heard_word = caller.intent, key
@@ -9246,6 +9280,10 @@ class Simulation:
         agent.reward += SHARE_JOY * self._generosity(agent)  # glad to share, or, the greedy, uneasy
         if any(other is not agent and other.alive and self._is_friend(agent, other) for other in self._nearby(agent, agent.sight)):
             agent.reward += KIN_SHARE_JOY * agent.feeling("kinship")  # a friend there to share with: glad by its kinship, greedy or not
+        if STASH_MEMORY > 0 and agent.told_follow[0] < 0:  # its own store remembered (see STASH_MEMORY)
+            meat, fruit = self.meat_piles.get(here, 0), self.fruit_piles.get(here, 0)
+            if meat + fruit > 0:
+                agent.told_place = ("meat" if meat >= fruit else "fruit", agent.x, agent.y, self.turn + STASH_MEMORY)
         agent.last_action = "stored food for its herd"
 
     def _uproot(self, agent: Bitzkey, plant: Bitzkey) -> None:
@@ -11128,7 +11166,7 @@ class Simulation:
     def _told_pile(self, agent: Bitzkey, kind: str) -> tuple[int, int] | None:
         """The told place of that kind (see TOLD_MEMORY), still lying."""
         told, x, y, until = agent.told_place
-        if TOLD_MEMORY <= 0 or told != kind or until < self.turn or getattr(self, kind + "_piles").get((x, y), 0) <= 0:
+        if (TOLD_MEMORY <= 0 and STASH_MEMORY <= 0) or told != kind or until < self.turn or getattr(self, kind + "_piles").get((x, y), 0) <= 0:
             return None
         return x, y
 
@@ -11163,6 +11201,37 @@ class Simulation:
             tally["windfall_arrived"] += why == "arrived"
             tally["windfall_came_nearer"] += closest < start
         hearer.told_follow = (-1, 0, False)
+
+    def _settle_promises(self) -> None:
+        """Words given (see PROMISE_TURNS): kept or broken, then judged by each who held one and sees the speaker."""
+        if PROMISE_TURNS <= 0:
+            return
+        for speaker in self.agents:
+            if speaker.promise_wish < 0 or speaker.promise_state != 0 or not speaker.alive:
+                continue
+            if (self.deeds_of(speaker, speaker) >> speaker.promise_wish) & 1:
+                speaker.promise_state = 1
+            elif self.turn - speaker.promise_turn >= PROMISE_TURNS:
+                speaker.promise_state = 2
+            else:
+                continue
+            kept = speaker.promise_state == 1
+            speaker.word_kept += WORD_KEPT_RATE * ((1.0 if kept else 0.0) - speaker.word_kept)
+            tally = self.promise_tally.setdefault(speaker.species, {"kept": 0, "broken": 0, "judged": 0})
+            tally["kept" if kept else "broken"] += 1
+        for hearer in self.agents:
+            if hearer.heard_promise_from < 0:
+                continue
+            speaker = self.find_agent(hearer.heard_promise_from) if hearer.alive else None
+            if speaker is None or not speaker.alive or speaker.promise_turn != hearer.heard_promise_turn:
+                hearer.heard_promise_from = -1
+                continue
+            if speaker.promise_state == 0:
+                continue
+            if abs(hearer.x - speaker.x) + abs(hearer.y - speaker.y) <= hearer.sight:
+                judge_speaker(hearer, speaker.identifier, speaker.promise_state == 1)
+                self.promise_tally.setdefault(speaker.species, {"kept": 0, "broken": 0, "judged": 0})["judged"] += 1
+            hearer.heard_promise_from = -1
 
     def _settle_told(self) -> None:
         """Each turn, how each told hearer has fared (measured only)."""
@@ -11684,7 +11753,8 @@ class Simulation:
                     or abs(observer.x - actor.x) + abs(observer.y - actor.y) > observer.sight):
                 continue
             heed = (observer.feeling("empathy") * observer.intelligence
-                    * (1 + TRUST_HEED * (2 * observer.feeling("trust") - 1)))  # the trusting take in more
+                    * (1 + TRUST_HEED * (2 * observer.feeling("trust") - 1))  # the trusting take in more
+                    * (1 + UNSURE_HEED * observer.unsure))  # and the unsure (see UNSURE_HEED)
             heft = FATAL_LESSON if outcome <= -DEATH_PENALTY else 1.0  # a death seen teaches hard
             self._witnessed.append((observer, actor.last_senses, actor.last_choice, outcome,
                                     LEARNING_RATE * heed * SOCIAL_LEARNING * heft * lesson_weight(actor.last_choice, outcome)))  # at the end

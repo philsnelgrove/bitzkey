@@ -120,6 +120,7 @@ class BrainTests(unittest.TestCase):
                           genes["inborn_trust"]), (1.0, 1.0, 1.0, 0.0, 1.0))
         self.assertEqual((genes["home_temperature"], genes["heat_tolerance"], genes["cold_tolerance"]), (2 / 3, 0.0, 1.0))
 
+    @patch("tools.Brain.BRAIN_SKIPS", 0.0)  # a skip gained rescales the layers past the first (see SKIP_START), not this test
     def test_child_takes_each_neuron_whole_from_one_parent(self):
         rng = random.Random(3)
         mother, father = Brain.random(rng, 4), Brain.random(rng, 4)
@@ -215,7 +216,7 @@ class BrainTests(unittest.TestCase):
         self.assertLess(changes[1], changes[0] - 0.1)
 
     def test_there_are_236_senses(self):
-        self.assertEqual(INPUT_SIZE, 575)
+        self.assertEqual(INPUT_SIZE, 577)
 
     def test_a_childs_brain_is_made_exactly_as_the_cpp_version_makes_it_from_the_same_seed(self):
         rng = random.Random(7)
@@ -224,10 +225,11 @@ class BrainTests(unittest.TestCase):
         # As bitzkey_cpp's Brain::inherit makes them, to the last bit.
         self.assertEqual([float(child.layers[0][0][3][11]), float(child.layers[0][0][44][89]), float(child.layers[1][1][20]),
                           float(child.layers[2][0][5][7]), float(child.output_weights[23][44]), float(child.output_biases[3])],
-                         [-0.11775492213334411, 0.055187048166587649, 0.049822760741052366, 0.16509751328891858,
-                          0.0006483586804763462, 0.0025609466866760343])  # the output layer held in hundredths; re-pinned for 575 inputs (the raw gear test)
-        self.assertEqual(rng.random(), 0.61453353349699891)  # one draw of the world's for the child
+                         [-0.0011789473721815075, -0.06709915413158067, -0.038267320330020164, -0.12386150954282135,
+                          9.503564928756425e-05, -0.0006862079280237875])  # the output layer held in hundredths; re-pinned for 577 inputs (self records)
+        self.assertEqual(rng.random(), 0.5924622116855857)  # one draw of the world's for the child
 
+    @patch("tools.Brain.BRAIN_SKIPS", 0.0)  # a skip gained rescales the layers past the first, not a mutation
     def test_a_childs_brain_is_its_parents_nudged_by_normal_mutations_of_the_mutations_size(self):
         rng = random.Random(5)
         parent = Brain.random(rng, 4, MAX_WIDTH)

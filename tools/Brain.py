@@ -300,9 +300,12 @@ SENSES = (
     # beside it it could demand or steal from, each on the game's own scale, never weighed against each other.
     # As the C++ version's.
     "my_weapon", "my_armour", "their_weapon", "their_armour", "their_hide",
+    # Two records of itself: its word kept (see PROMISE_TURNS) and its fights won (see FIGHT_DEFEAT). As the C++ version's.
+    "word_kept", "fights_won",
 )
 INPUT_SIZE = len(SENSES)
 HEARD_WISH_SENSE = SENSES.index("heard_wish_near")
+WORD_KEPT_SENSE = SENSES.index("word_kept")  # then "fights_won"
 GEAR_SENSES = SENSES.index("my_weapon")  # then "my_armour", "their_weapon", "their_armour", "their_hide" (see GEAR_SENSE)
 AGENCY_SENSE = SENSES.index("agency")  # then "surprised", "unsure" and the schema's four (see SELF_FORESIGHT)
 MEMORY_SENSE = SENSES.index("memory_1")  # the first sense of what the memory held

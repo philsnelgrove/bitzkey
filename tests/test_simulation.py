@@ -1630,6 +1630,24 @@ class NewTraitTests(unittest.TestCase):
         bright.age = bright.infancy + 1
         self.assertEqual(bright.burn_now(), bright.burn)
 
+    def test_a_word_given_and_broken_is_judged_by_one_who_held_it(self):
+        import tools.Simulation as sim
+        from tools.Brain import SENSES, WORD_KEPT_SENSE, WISH_BUILD, WISH_NEAR
+        self.assertEqual(SENSES[-2:], ("word_kept", "fights_won"))
+        self.assertEqual(WORD_KEPT_SENSE, len(SENSES) - 2)
+        self.assertTrue(sim.own_to_do(WISH_BUILD))
+        self.assertFalse(sim.own_to_do(WISH_NEAR))  # asking another to come is no word of its own
+        speaker = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
+        hearer = self.simulation._add_agent(encode_dna("grazer"), 6, 5)
+        speaker.promise_wish, speaker.promise_turn = WISH_BUILD, self.simulation.turn - sim.PROMISE_TURNS  # never built: broken
+        hearer.heard_promise_from, hearer.heard_promise_turn = speaker.identifier, speaker.promise_turn
+        self.simulation._settle_promises()
+        self.assertEqual(speaker.promise_state, 2)
+        self.assertLess(speaker.word_kept, 0.5)
+        self.assertEqual(hearer.heard_promise_from, -1)
+        self.assertLess(sim.trust_in(hearer, speaker.identifier), 0.5)
+        self.assertEqual(self.simulation.promise_tally[speaker.species], {"kept": 0, "broken": 1, "judged": 1})
+
     def test_the_raw_gear_test_claims_any_possession_and_senses_bare_facts(self):
         import tools.Simulation as sim
         from tools.Brain import GEAR_SENSES, SENSES
@@ -1643,7 +1661,7 @@ class NewTraitTests(unittest.TestCase):
         from tools.Simulation import brain_size_cost
         import tools.Genome as genome
         plain = encode_dna("grazer", intellect=0)
-        self.assertAlmostEqual(brain_size_cost(genome.with_brain_genes(plain, 1, 0)), 0.25 * 38 / 174)  # a layer at BRAIN_LAYER_COST
+        self.assertAlmostEqual(brain_size_cost(genome.with_brain_genes(plain, 1, 0)), 0.1 * 38 / 174)  # a layer at BRAIN_LAYER_COST
         self.assertAlmostEqual(brain_size_cost(genome.with_brain_genes(plain, 0, 1)), 5 / 174)
 
     def test_weak_grazers_cannot_strike_back(self):

@@ -330,6 +330,8 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
                       agent.pair_heard_turn, agent.pair_heard_call, agent.pair_heard_sounds[0], agent.pair_heard_sounds[1],
                       agent.pair_heard_thing, int(agent.pair_known)],  # see WISH_THING
         "acted_on": agent.acted_on,
+        "self_records": [agent.word_kept, agent.fights_won, agent.promise_wish, agent.promise_turn, agent.promise_state,
+                         agent.heard_promise_from, agent.heard_promise_turn],  # see PROMISE_TURNS and FIGHT_DEFEAT
         "wished_mating": [agent.breed_wish_from, agent.breed_wish_turn, agent.wished_mating_turn, agent.wished_mating_taught_turn,
                           agent.breed_come_deed, agent.wished_came_turn, agent.wished_came_taught_turn, *[int(v) for v in agent.breed_wish_outputs]],
         "breed_wish_senses": (numbers.senses(agent.breed_wish_senses) if agent.breed_wish_senses is not None
@@ -598,6 +600,11 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
         agent.pair_heard_turn, agent.pair_heard_call = int(pair[6]), int(pair[7])
         agent.pair_heard_sounds, agent.pair_heard_thing, agent.pair_known = [int(pair[8]), int(pair[9])], int(pair[10]), bool(pair[11])
     agent.acted_on = int(record.get("acted_on", -1))
+    records = record.get("self_records")
+    if records is not None:  # see PROMISE_TURNS and FIGHT_DEFEAT; a half for a world saved before
+        agent.word_kept, agent.fights_won = float(records[0]), float(records[1])
+        agent.promise_wish, agent.promise_turn, agent.promise_state = int(records[2]), int(records[3]), int(records[4])
+        agent.heard_promise_from, agent.heard_promise_turn = int(records[5]), int(records[6])
     mated = record.get("wished_mating")
     if mated is not None and len(mated) >= 10:  # see WISHED_MATING_JOY
         (agent.breed_wish_from, agent.breed_wish_turn, agent.wished_mating_turn, agent.wished_mating_taught_turn) = (int(v) for v in mated[:4])

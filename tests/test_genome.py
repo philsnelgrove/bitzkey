@@ -251,7 +251,7 @@ class GenomeTests(unittest.TestCase):
         self.assertEqual(brain_shape(genome.with_brain_genes(plain, 2, 0)), (depth + 2, width))
         self.assertEqual(brain_shape(genome.with_brain_genes(plain, -3, -7)), (1, 18))
         self.assertEqual(brain_size_cost(plain), 0.0)
-        self.assertGreater(brain_size_cost(genome.with_brain_genes(plain, 15, 5)), 1.0)
+        self.assertGreater(brain_size_cost(genome.with_brain_genes(plain, 15, 5)), 0.5)  # 0.69 at BRAIN_LAYER_COST 0.1
         self.assertLess(brain_size_cost(genome.with_brain_genes(plain, 0, -2)), 0.0)
 
 
