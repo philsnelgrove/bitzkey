@@ -472,6 +472,7 @@ INNER_VOICE = 0.5
 CERTAINTY_TRUST = 0.5
 OTHER_FORESIGHT = 1.0
 FOCUS_DIM = 0.25
+FOCUS_BOREDOM = 0.5  # the focus held last turn is this much less likely again per unit of boredom; as the C++ version's
 FOCUS_FATIGUE = 0.05  # its focus sensed this much dimmer each turn held past the first, up to FOCUS_DIM; as the C++ version's
 CALL_COST = 0.0  # hunger for each sound of a call: two sounds cost twice as much as one (0.3 until 3.214)
 CALL_EFFORT = 0.05  # each call taught this much less for its effort, felt not paid; as the C++ version's
@@ -6014,8 +6015,11 @@ class Simulation:
                 if OTHER_FORESIGHT > 0 and situation.get("known_one", -1) >= 0:
                     agent.other_target, agent.other_guess = situation["known_one"], guessed(OTHER_CHOICE)
                 if FOCUS_DIM > 0:
-                    roll, picked = whim(agent.identifier ^ 0x464F4355, self.turn), FOCUS + FOCUS_KINDS - 1
-                    for output, chance in choice_odds(calls_valued, [FOCUS + kind for kind in range(FOCUS_KINDS)]).items():
+                    odds = dict(choice_odds(calls_valued, [FOCUS + kind for kind in range(FOCUS_KINDS)]))
+                    if agent.focus_turn == self.turn - 1 and agent.focus >= 0 and FOCUS + agent.focus in odds:  # see FOCUS_BOREDOM
+                        odds[FOCUS + agent.focus] *= 1 - max(0.0, min(1.0, FOCUS_BOREDOM * agent.boredom))
+                    roll, picked = whim(agent.identifier ^ 0x464F4355, self.turn) * sum(odds.values()), FOCUS + FOCUS_KINDS - 1
+                    for output, chance in odds.items():
                         roll -= chance
                         picked = output
                         if roll < 0:
