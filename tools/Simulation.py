@@ -472,6 +472,7 @@ INNER_VOICE = 0.5
 CERTAINTY_TRUST = 0.5
 OTHER_FORESIGHT = 1.0
 FOCUS_DIM = 0.25
+FOCUS_FATIGUE = 0.05  # its focus sensed this much dimmer each turn held past the first, up to FOCUS_DIM; as the C++ version's
 CALL_COST = 0.0  # hunger for each sound of a call: two sounds cost twice as much as one (0.3 until 3.214)
 CALL_EFFORT = 0.05  # each call taught this much less for its effort, felt not paid; as the C++ version's
 # Learning a word (the user's idea, the action learn): one spoken to alone may say the sounds back to the speaker,
@@ -1922,6 +1923,7 @@ class Bitzkey:
     inner_heard_turn: int = -1  # the turn it last heard its own whisper (see INNER_VOICE)
     surprised_turn: int = -1  # the turn its surprise was last judged
     prior_focus: int = -1  # the focus it took before its last
+    focus_held: int = 0  # the turns in a row it has held its focus, 1 just turned (see FOCUS_FATIGUE)
     last_tried: dict = field(default_factory=dict)  # the turn after it last chose each action
     carried_seed: int = 0  # kept from raw fruit it ate, up to its capacity, and no weight to it
     crafts: int = 0  # a bit for each craft it has discovered
@@ -6018,6 +6020,7 @@ class Simulation:
                         picked = output
                         if roll < 0:
                             break
+                    agent.focus_held = agent.focus_held + 1 if agent.focus_turn == self.turn - 1 and picked - FOCUS == agent.focus else 1
                     agent.prior_focus, agent.focus, agent.focus_turn = agent.focus, picked - FOCUS, self.turn
                     agent.schema = [max(0.0, min(1.0, calls_valued[SCHEMA + kind])) for kind in range(FOCUS_KINDS)]
                     agent.schema_turn = self.turn
@@ -6649,6 +6652,8 @@ class Simulation:
             for thing, sense in enumerate(OUTSIDE_SENSES):
                 if FOCUS_OF[thing] != agent.focus:
                     senses[sense] *= 1 - min(1.0, FOCUS_DIM)
+                elif FOCUS_FATIGUE > 0 and agent.focus_held > 1:  # its focus, tired by holding it (see FOCUS_FATIGUE)
+                    senses[sense] *= 1 - min(min(1.0, FOCUS_DIM), FOCUS_FATIGUE * (agent.focus_held - 1))
         agent.heed_answer = -1
         word_reward = self._heed_words(agent, senses)  # what it has learnt of each thing, and of words heard, before habit dulls what it sees
         goal_unease, goal_relief = self._pursue(agent, senses, sight, available)  # and its needs and goal, likewise
