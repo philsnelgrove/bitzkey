@@ -55,7 +55,7 @@ TERRAIN_MUTATION_SHARE = 1 / 32  # a birth's chance of its terrain moving a step
 # Brain genes: above the social background, a signed byte of depth steps then one of width steps (5 neurons), moving a
 # brain off the shape inborn intellect gives (the open ceiling). A child takes both from one parent, at random, and
 # BRAIN_GENE_MUTATION of births step one of them up or down, within these bounds. As the C++ version's Dna.
-BRAIN_GENE_MUTATION = 0.02
+BRAIN_GENE_MUTATION = 0.04
 BRAIN_GENE_SHIFT = 96
 DEPTH_GENE_MIN, DEPTH_GENE_MAX = -3, 15
 WIDTH_GENE_MIN, WIDTH_GENE_MAX = -7, 5

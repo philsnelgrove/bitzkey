@@ -1617,7 +1617,7 @@ class NewTraitTests(unittest.TestCase):
         self.assertAlmostEqual(burn("omnivore", 7) / burn("omnivore", 0), 1 + BRAIN_COST)
         self.assertAlmostEqual(burn("predator", 7) / burn("predator", 0), 1 + BRAIN_COST * PREDATOR_BRAIN_COST)
         self.assertEqual(burn("plant", 7), burn("plant", 0))
-        self.assertEqual((BRAIN_COST, PREDATOR_BRAIN_COST), (0.1, 0.5))
+        self.assertEqual((BRAIN_COST, PREDATOR_BRAIN_COST), (0.05, 0.5))
 
     @patch("tools.Simulation.FEEBLE_YOUTH", 1 / 30)  # this module turns infancy off
     def test_an_infants_brain_cost_grows_in_over_its_infancy(self):
@@ -1661,7 +1661,7 @@ class NewTraitTests(unittest.TestCase):
         from tools.Simulation import brain_size_cost
         import tools.Genome as genome
         plain = encode_dna("grazer", intellect=0)
-        self.assertAlmostEqual(brain_size_cost(genome.with_brain_genes(plain, 1, 0)), 0.1 * 38 / 174)  # a layer at BRAIN_LAYER_COST
+        self.assertAlmostEqual(brain_size_cost(genome.with_brain_genes(plain, 1, 0)), 0.05 * 38 / 174)  # a layer at BRAIN_LAYER_COST
         self.assertAlmostEqual(brain_size_cost(genome.with_brain_genes(plain, 0, 1)), 5 / 174)
 
     def test_weak_grazers_cannot_strike_back(self):
