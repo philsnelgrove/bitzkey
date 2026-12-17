@@ -7708,8 +7708,8 @@ class Simulation:
             if other is not None and other.alive:
                 focus = self._focus_last_turn(other)
                 if focus >= 0:
-                    kind = self.turn % FOCUS_KINDS
-                    lesson(OTHER_FOCUS + kind, 1.0 if kind == focus else 0.0, rate * OTHER_FOCUS_FORESIGHT)
+                    for kind in range(FOCUS_KINDS):  # every kind each turn, so it learns in time
+                        lesson(OTHER_FOCUS + kind, 1.0 if kind == focus else 0.0, rate * OTHER_FOCUS_FORESIGHT)
 
     def _focus_last_turn(self, other: Bitzkey) -> int:
         """The focus it had last turn, -1 none (see GAZE_SENSE). As the C++ version's."""
