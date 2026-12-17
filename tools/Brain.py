@@ -121,6 +121,7 @@ UNSURE_OUTPUT = OWN_CHOICE + 7
 OTHER_CHOICE = UNSURE_OUTPUT + 1
 FOCUS = OTHER_CHOICE + 7
 SCHEMA = FOCUS + FOCUS_KINDS
+OTHER_FOCUS = SCHEMA + FOCUS_KINDS  # another's focus foreseen (see OTHER_FOCUS_FORESIGHT); as the C++ version's
 # Which kind of thing each outside thing is, for its focus (see FOCUS_DIM): threat and foe danger; prey, carrion, kill,
 # grass, plant and the food piles food; mate, herd, parent, known, elder and standout company; the rest things. As the
 # C++ version's FOCUS_OF.
@@ -147,7 +148,8 @@ OUTPUTS = (ACTIONS + CALLS + tuple(f"memory_gate_{neuron}" for neuron in range(1
            + tuple(f"memory_value_{neuron}" for neuron in range(1, MEMORY_NEURONS + 1)) + FORESEEN + LATER_SOUNDS
            + OUTSIDE_FORESEEN + WISHES + POINTS + ATTENDS + ("point_one", "point_self") + SECOND_WORD_OUTPUTS + UNIT_OUTPUTS
            + VOLUME_OUTPUTS + OWN_CHOICE_OUTPUTS + ("foresee_surprise",) + OTHER_CHOICE_OUTPUTS
-           + tuple(f"focus_{kind}" for kind in FOCUS_NAMES) + tuple(f"schema_{kind}" for kind in FOCUS_NAMES))
+           + tuple(f"focus_{kind}" for kind in FOCUS_NAMES) + tuple(f"schema_{kind}" for kind in FOCUS_NAMES)
+           + tuple(f"other_focus_{kind}" for kind in FOCUS_NAMES))
 
 
 def sound_output(place: int, sound: int) -> int:
@@ -302,10 +304,14 @@ SENSES = (
     "my_weapon", "my_armour", "their_weapon", "their_armour", "their_hide",
     # Two records of itself: its word kept (see PROMISE_TURNS) and its fights won (see FIGHT_DEFEAT). As the C++ version's.
     "word_kept", "fights_won",
+    # Gaze, body language (see GAZE_SENSE): the kind the nearest animal in its sight looked at last turn, and whether at
+    # it. As the C++ version's.
+    "gaze_danger", "gaze_food", "gaze_company", "gaze_things", "gazed_at",
 )
 INPUT_SIZE = len(SENSES)
 HEARD_WISH_SENSE = SENSES.index("heard_wish_near")
 WORD_KEPT_SENSE = SENSES.index("word_kept")  # then "fights_won"
+GAZE_SENSES = SENSES.index("gaze_danger")  # then the other three kinds, then "gazed_at" (see GAZE_SENSE)
 GEAR_SENSES = SENSES.index("my_weapon")  # then "my_armour", "their_weapon", "their_armour", "their_hide" (see GEAR_SENSE)
 AGENCY_SENSE = SENSES.index("agency")  # then "surprised", "unsure" and the schema's four (see SELF_FORESIGHT)
 MEMORY_SENSE = SENSES.index("memory_1")  # the first sense of what the memory held
@@ -376,7 +382,7 @@ SPARSE_SENSES = frozenset((
     *(f"heard_{place}_{sound}" for place in ("fourth", "fifth", "sixth") for sound in range(1, 6)),
     *(f"{side}_unit_{place}_{kind}" for side in ("said", "heard") for place in range(1, 5) for kind in UNIT_KIND_NAMES),
     *(f"heard_{wish}" for wish in WISHES),
-    "my_weapon", "my_armour", "their_weapon", "their_armour", "their_hide"))
+    "my_weapon", "my_armour", "their_weapon", "their_armour", "their_hide", "gazed_at"))
 _READ_SCALE = np.array([1.0 if name in SIGNED_SENSES else 2.0 for name in SENSES])
 _READ_SHIFT = np.array([0.0 if name in SIGNED_SENSES or name in SPARSE_SENSES else -1.0 for name in SENSES])
 

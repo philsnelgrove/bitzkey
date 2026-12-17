@@ -332,6 +332,8 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
         "acted_on": agent.acted_on,
         "self_records": [agent.word_kept, agent.fights_won, agent.promise_wish, agent.promise_turn, agent.promise_state,
                          agent.heard_promise_from, agent.heard_promise_turn],  # see PROMISE_TURNS and FIGHT_DEFEAT
+        "gaze": [agent.gazer, agent.gazer_turn, agent.gazer_focus, int(agent.gazed_at), agent.other_focus_turn],  # see GAZE_SENSE
+        "other_focus": [float(v) for v in agent.other_focus],  # see OTHER_FOCUS_FORESIGHT
         "wished_mating": [agent.breed_wish_from, agent.breed_wish_turn, agent.wished_mating_turn, agent.wished_mating_taught_turn,
                           agent.breed_come_deed, agent.wished_came_turn, agent.wished_came_taught_turn, *[int(v) for v in agent.breed_wish_outputs]],
         "breed_wish_senses": (numbers.senses(agent.breed_wish_senses) if agent.breed_wish_senses is not None
@@ -605,6 +607,12 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
         agent.word_kept, agent.fights_won = float(records[0]), float(records[1])
         agent.promise_wish, agent.promise_turn, agent.promise_state = int(records[2]), int(records[3]), int(records[4])
         agent.heard_promise_from, agent.heard_promise_turn = int(records[5]), int(records[6])
+    gaze = record.get("gaze")
+    if gaze is not None and len(gaze) >= 5:  # see GAZE_SENSE; none for a world saved before
+        agent.gazer, agent.gazer_turn, agent.gazer_focus = int(gaze[0]), int(gaze[1]), int(gaze[2])
+        agent.gazed_at, agent.other_focus_turn = bool(gaze[3]), int(gaze[4])
+    if record.get("other_focus") is not None:  # see OTHER_FOCUS_FORESIGHT
+        agent.other_focus = [float(v) for v in record["other_focus"]][:4] + [0.0] * max(0, 4 - len(record["other_focus"]))
     mated = record.get("wished_mating")
     if mated is not None and len(mated) >= 10:  # see WISHED_MATING_JOY
         (agent.breed_wish_from, agent.breed_wish_turn, agent.wished_mating_turn, agent.wished_mating_taught_turn) = (int(v) for v in mated[:4])

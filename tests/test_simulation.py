@@ -1633,8 +1633,8 @@ class NewTraitTests(unittest.TestCase):
     def test_a_word_given_and_broken_is_judged_by_one_who_held_it(self):
         import tools.Simulation as sim
         from tools.Brain import SENSES, WORD_KEPT_SENSE, WISH_BUILD, WISH_NEAR
-        self.assertEqual(SENSES[-2:], ("word_kept", "fights_won"))
-        self.assertEqual(WORD_KEPT_SENSE, len(SENSES) - 2)
+        self.assertEqual(SENSES[-7:], ("word_kept", "fights_won", "gaze_danger", "gaze_food", "gaze_company", "gaze_things", "gazed_at"))
+        self.assertEqual(WORD_KEPT_SENSE, len(SENSES) - 7)  # then gaze's five
         self.assertTrue(sim.own_to_do(WISH_BUILD))
         self.assertFalse(sim.own_to_do(WISH_NEAR))  # asking another to come is no word of its own
         speaker = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
@@ -1704,7 +1704,7 @@ class NewTraitTests(unittest.TestCase):
     def test_outside_foresight_learns_how_near_it_will_next_sense_a_hunter_prey_and_meat(self):
         from tools.Brain import OUTPUTS, OUTSIDE, OUTSIDE_SENSES, later_sound
         self.assertEqual(OUTPUTS[OUTSIDE:OUTSIDE + 3], ("foresee_threat", "foresee_prey", "foresee_carrion"))
-        self.assertEqual(len(OUTPUTS[OUTSIDE:]), 21 + 12 + 21 + 2 + 2 + 18 + 10 + 3 + 7 + 1 + 7 + 4 + 4)  # then the twelve wishes, pointing, attention, pointing at one, volume and the self-model
+        self.assertEqual(len(OUTPUTS[OUTSIDE:]), 21 + 12 + 21 + 2 + 2 + 18 + 10 + 3 + 7 + 1 + 7 + 4 + 4 + 4)  # then the twelve wishes, pointing, attention, pointing at one, volume and the self-model
         self.assertFalse(later_sound(OUTSIDE))
         self.assertTrue(later_sound(OUTSIDE - 1))
         grazer = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
@@ -1777,8 +1777,8 @@ class NewTraitTests(unittest.TestCase):
         self.assertEqual(OUTPUTS[OWN_CHOICE - 1 - 13], "sixth_call_5")  # then a second word's sounds
         self.assertEqual(OUTPUTS[OWN_CHOICE - 4], "unit_concept_word")  # then a message's units
         self.assertEqual(OUTPUTS[OWN_CHOICE - 3:OWN_CHOICE], ("volume_whisper", "volume_speak", "volume_shout"))  # then its volume (see VOLUME)
-        self.assertEqual(OUTPUTS[OWN_CHOICE:], (*(f"own_choice_{bit}" for bit in range(1, 8)), "foresee_surprise", *(f"other_choice_{bit}" for bit in range(1, 8)), "focus_danger", "focus_food", "focus_company", "focus_things", "schema_danger", "schema_food", "schema_company", "schema_things"))  # then the self-model (see SELF_FORESIGHT)
-        self.assertEqual(len(OUTPUTS), POINT + len(OUTSIDE_SENSES) + 4 + 18 + 10 + 3 + 23)
+        self.assertEqual(OUTPUTS[OWN_CHOICE:], (*(f"own_choice_{bit}" for bit in range(1, 8)), "foresee_surprise", *(f"other_choice_{bit}" for bit in range(1, 8)), "focus_danger", "focus_food", "focus_company", "focus_things", "schema_danger", "schema_food", "schema_company", "schema_things", "other_focus_danger", "other_focus_food", "other_focus_company", "other_focus_things"))  # then the self-model (see SELF_FORESIGHT)
+        self.assertEqual(len(OUTPUTS), POINT + len(OUTSIDE_SENSES) + 4 + 18 + 10 + 3 + 27)
         self.assertEqual(SENSES[SENSES.index("pointed"):SENSES.index("pointed") + 6], ("pointed", "pointed_closeness", "attending", "sees_pointing", "watched", "addressed"))
         dull = self.simulation._add_agent(encode_dna("grazer", sociability=1, intellect=1), 1, 1)
         keen = self.simulation._add_agent(encode_dna("grazer", sociability=7, intellect=7), 8, 8)

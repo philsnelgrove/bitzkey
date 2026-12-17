@@ -25,7 +25,8 @@ from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FI
                          choice_odds, depth_for, gene_senses, imagined_call, imagining, make_senses, memory_after, width_for,
                          MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense,
                          VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM,
-                         OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, WORD_KEPT_SENSE, IMAGINED_BITS)
+                         OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, WORD_KEPT_SENSE, IMAGINED_BITS,
+                         OTHER_FOCUS, GAZE_SENSES, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
 from tools.Brain import BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, BRAIN_MIN_WIDTH, INPUT_SIZE, MAX_DEPTH, MAX_WIDTH, WIDTH_STEP
 from tools.Genome import brain_genes, with_brain_genes
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
@@ -472,6 +473,10 @@ INNER_VOICE = 0.5
 CERTAINTY_TRUST = 0.5
 OTHER_FORESIGHT = 1.0
 FOCUS_DIM = 0.25
+GAZE_SENSE = 1.0  # gaze, body language: the kind the nearest in sight looked at last turn, and whether at it; as the C++ version's
+GAZE_RANGE = 4  # how many steps away gaze is read
+GAZE_WARNING = 0.3  # a blow from one seen looking at the struck the turn before is this much likelier to miss
+OTHER_FOCUS_FORESIGHT = 1.0  # how fast, of its foresight learning, it learns the focus the one whose gaze it sees turns to
 FOCUS_BOREDOM = 0.5  # the focus held last turn is this much less likely again per unit of boredom; as the C++ version's
 FOCUS_FATIGUE = 0.05  # its focus sensed this much dimmer each turn held past the first, up to FOCUS_DIM; as the C++ version's
 CALL_COST = 0.0  # hunger for each sound of a call: two sounds cost twice as much as one (0.3 until 3.214)
@@ -1925,6 +1930,12 @@ class Bitzkey:
     surprised_turn: int = -1  # the turn its surprise was last judged
     prior_focus: int = -1  # the focus it took before its last
     focus_held: int = 0  # the turns in a row it has held its focus, 1 just turned (see FOCUS_FATIGUE)
+    gazer: int = -1  # the one whose gaze it last saw, when, the kind it looked to, and whether at it (see GAZE_SENSE)
+    gazer_turn: int = -1
+    gazer_focus: int = -1
+    gazed_at: bool = False
+    other_focus: list = field(default_factory=lambda: [0.0] * 4)  # that one's focus as it foresaw it (see OTHER_FOCUS_FORESIGHT)
+    other_focus_turn: int = -1
     last_tried: dict = field(default_factory=dict)  # the turn after it last chose each action
     carried_seed: int = 0  # kept from raw fruit it ate, up to its capacity, and no weight to it
     crafts: int = 0  # a bit for each craft it has discovered
@@ -6014,6 +6025,12 @@ class Simulation:
                     agent.own_guess = guessed(OWN_CHOICE)
                 if OTHER_FORESIGHT > 0 and situation.get("known_one", -1) >= 0:
                     agent.other_target, agent.other_guess = situation["known_one"], guessed(OTHER_CHOICE)
+                agent.gazer, agent.gazer_focus = situation.get("gazer", -1), situation.get("gazer_focus", -1)
+                agent.gazed_at = bool(situation.get("gazed_at", False))
+                agent.gazer_turn = self.turn if agent.gazer >= 0 else -1
+                if OTHER_FOCUS_FORESIGHT > 0 and agent.gazer >= 0:  # see OTHER_FOCUS_FORESIGHT
+                    agent.other_focus = [float(calls_valued[OTHER_FOCUS + kind]) for kind in range(FOCUS_KINDS)]
+                    agent.other_focus_turn = self.turn
                 if FOCUS_DIM > 0:
                     odds = dict(choice_odds(calls_valued, [FOCUS + kind for kind in range(FOCUS_KINDS)]))
                     if agent.focus_turn == self.turn - 1 and agent.focus >= 0 and FOCUS + agent.focus in odds:  # see FOCUS_BOREDOM
@@ -6635,6 +6652,23 @@ class Simulation:
                     for seen, sense in enumerate(OUTSIDE_SENSES):
                         if seen != pointed:
                             senses[sense] *= 1 - min(1.0, ATTENTION)
+        gazer_id, gazer_focus, gazed_at = -1, -1, False
+        if GAZE_SENSE > 0 and GAZE_RANGE > 0:  # gaze (see GAZE_SENSE); as the C++ version's
+            gazer, nearest = None, 0
+            for other in self._nearby(agent, min(sight, GAZE_RANGE)):
+                if other.species == "plant":
+                    continue
+                focus = self._focus_last_turn(other)
+                if focus < 0:
+                    continue
+                steps = abs(other.x - agent.x) + abs(other.y - agent.y)
+                if gazer is None or steps < nearest:
+                    gazer, gazer_focus, nearest = other, focus, steps
+            if gazer is not None:
+                senses[GAZE_SENSES + gazer_focus] = 1.0
+                gazer_id = gazer.identifier
+                gazed_at = self._looks_at(gazer, agent)
+                senses[GAZE_SENSES + FOCUS_KINDS] = 1.0 if gazed_at else 0.0
         # The self-model (see SELF_FORESIGHT): its agency and surprise as last judged, how surprised it foresaw it would be,
         # its attention schema's foresight of its focus; and the kinds of thing it did not turn its focus to, dimmer.
         senses[AGENCY_SENSE] = agent.agency if AGENCY > 0 else 0.0
@@ -6801,7 +6835,7 @@ class Simulation:
             senses[NAMED_SENSE + 1] = 0.0
         situation = {"meant": meant, "pointed": pointed, "pointed_from": pointed_from, "attend_to": attend_to, "attend_known": attend_known, "watched": watched_by,"envy": envied, "claim_from": claim_from, "claim": claim, "gift_to": gift_to, "gift": gift, "trade_with": trade_with, "wanted": wanted_good, "offered": offered_good, "teacher_steps": -1 if teacher is None else abs(teacher.x - agent.x) + abs(teacher.y - agent.y),
                      "mate": mate, "nurseries": nurseries, "young_near": young, "young": own_young, "prey": target, "threat": threat,
-                     "threats": len(threats), "known_one": int(known_found.get("known_one", -1)), "inner_voice": agent.inner_heard_turn == self.turn, "annoyed_by": annoyed_by, "answers": [agent.heed_answer, -1], "babbled": False, "babble_addressed": False, "heard_from": heard_from, "loudest_from": caller, "loudest_sounds": ([caller.call - FIRST_CALL, *caller.sounds] if caller is not None and caller.call >= FIRST_CALL else None), "quarry": quarry, "shoot_at": shoot_at, "practise_on": practise_on, "hunter": hunter, "suitor": suitor, "suitor_at": suitor and (suitor.x, suitor.y),
+                     "threats": len(threats), "known_one": int(known_found.get("known_one", -1)), "gazer": gazer_id, "gazer_focus": gazer_focus, "gazed_at": gazed_at, "inner_voice": agent.inner_heard_turn == self.turn, "annoyed_by": annoyed_by, "answers": [agent.heed_answer, -1], "babbled": False, "babble_addressed": False, "heard_from": heard_from, "loudest_from": caller, "loudest_sounds": ([caller.call - FIRST_CALL, *caller.sounds] if caller is not None and caller.call >= FIRST_CALL else None), "quarry": quarry, "shoot_at": shoot_at, "practise_on": practise_on, "hunter": hunter, "suitor": suitor, "suitor_at": suitor and (suitor.x, suitor.y),
                      "grass": grass, "grass_here": grass_here, "carrion": carrion, "kill": kill, "flora": flora, "assailant": assailant, "rivalry": agent.rivalry, "kin": kin,
                      "others": others, "defend_target": defend_target, "for_herd": assailant is None,
                      "herd": herd, "herd_near": herd_near, "herd_middle": herd_middle, "store": store, "fletch_for": fletch_for,
@@ -7669,6 +7703,46 @@ class Simulation:
             lesson(FOCUS + agent.focus, target, base)
             kind = self.turn % FOCUS_KINDS
             lesson(SCHEMA + kind, 1.0 if kind == agent.focus else 0.0, rate * SELF_FORESIGHT)
+        if OTHER_FOCUS_FORESIGHT > 0 and agent.other_focus_turn == self.turn - 1 and agent.gazer >= 0:  # see OTHER_FOCUS_FORESIGHT
+            other = self.find_agent(agent.gazer)
+            if other is not None and other.alive:
+                focus = self._focus_last_turn(other)
+                if focus >= 0:
+                    kind = self.turn % FOCUS_KINDS
+                    lesson(OTHER_FOCUS + kind, 1.0 if kind == focus else 0.0, rate * OTHER_FOCUS_FORESIGHT)
+
+    def _focus_last_turn(self, other: Bitzkey) -> int:
+        """The focus it had last turn, -1 none (see GAZE_SENSE). As the C++ version's."""
+        if other.focus_turn == self.turn - 1:
+            return other.focus
+        if other.focus_turn == self.turn:
+            return other.prior_focus
+        return -1
+
+    def _kind_to(self, watcher: Bitzkey, seen: Bitzkey) -> int:
+        """The kind of thing `seen` is to `watcher`, -1 none (see GAZE_SENSE). As the C++ version's."""
+        if seen.species == "plant":
+            return -1
+        if self._preys_on(watcher, seen):
+            return FOCUS_FOOD
+        if self._preys_on(seen, watcher) or self._is_foe(watcher, seen):
+            return FOCUS_DANGER
+        if seen.species == watcher.species:
+            return FOCUS_COMPANY
+        return -1
+
+    def _looks_at(self, watcher: Bitzkey, seen: Bitzkey) -> bool:
+        """Whether its focus last turn was on `seen`: the kind `seen` is to it, and the nearest of that kind. As the C++ version's."""
+        focus = self._focus_last_turn(watcher)
+        if focus < 0 or self._kind_to(watcher, seen) != focus:
+            return False
+        steps = abs(seen.x - watcher.x) + abs(seen.y - watcher.y)
+        for other in self._nearby(watcher, min(steps, watcher.sight)):
+            if other is seen:
+                continue
+            if abs(other.x - watcher.x) + abs(other.y - watcher.y) < steps and self._kind_to(watcher, other) == focus:
+                return False
+        return True
 
     def _imagine(self, agent: Bitzkey, senses: Sequence[float], options: Sequence[int], valued: Sequence[float], situation: dict) -> dict[int, list[float]]:
         """What it foresees would come of each of its best-valued options, if it is free to think."""
@@ -10564,6 +10638,11 @@ class Simulation:
                 agent.last_action = "missed"
                 self._exhausted(agent)
                 return
+        if (victim.species != "plant" and victim.gazer == agent.identifier and victim.gazed_at and victim.gazer_turn >= self.turn - 1
+                and GAZE_WARNING > 0 and self.random.random() < GAZE_WARNING):  # forewarned by its gaze (see GAZE_SENSE)
+            agent.last_action = "missed"
+            self._exhausted(agent)
+            return
         empathy = agent.feeling("empathy")
         joy = FIGHT_JOY * agent.feeling("aggression") * (1 - 0.6 * empathy) * (1 - 0.75 * agent.feeling("tolerance"))
         damage = self._damage(agent, victim)
