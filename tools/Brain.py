@@ -309,6 +309,8 @@ SENSES = (
     "gaze_danger", "gaze_food", "gaze_company", "gaze_things", "gazed_at",
     # Seen as it last cached (see CACHE_SPOIL), and a sudden snap with where from (see STARTLE_RATE). As the C++ version's.
     "cache_watched", "startle", "startle_east", "startle_south",
+    # The surge after a turn far better than foreseen, fading (see SURGE_THRESHOLD). As the C++ version's.
+    "surge",
 )
 INPUT_SIZE = len(SENSES)
 HEARD_WISH_SENSE = SENSES.index("heard_wish_near")
@@ -316,6 +318,7 @@ WORD_KEPT_SENSE = SENSES.index("word_kept")  # then "fights_won"
 GAZE_SENSES = SENSES.index("gaze_danger")  # then the other three kinds, then "gazed_at" (see GAZE_SENSE)
 CACHE_WATCHED_SENSE = SENSES.index("cache_watched")
 STARTLE_SENSE = SENSES.index("startle")  # then "startle_east", "startle_south"
+SURGE_SENSE = SENSES.index("surge")
 GEAR_SENSES = SENSES.index("my_weapon")  # then "my_armour", "their_weapon", "their_armour", "their_hide" (see GEAR_SENSE)
 AGENCY_SENSE = SENSES.index("agency")  # then "surprised", "unsure" and the schema's four (see SELF_FORESIGHT)
 MEMORY_SENSE = SENSES.index("memory_1")  # the first sense of what the memory held

@@ -1633,9 +1633,9 @@ class NewTraitTests(unittest.TestCase):
     def test_a_word_given_and_broken_is_judged_by_one_who_held_it(self):
         import tools.Simulation as sim
         from tools.Brain import SENSES, WORD_KEPT_SENSE, WISH_BUILD, WISH_NEAR
-        self.assertEqual(SENSES[-11:], ("word_kept", "fights_won", "gaze_danger", "gaze_food", "gaze_company", "gaze_things", "gazed_at",
-                                        "cache_watched", "startle", "startle_east", "startle_south"))
-        self.assertEqual(WORD_KEPT_SENSE, len(SENSES) - 11)  # then gaze's five, cache_watched and the startle's three
+        self.assertEqual(SENSES[-12:], ("word_kept", "fights_won", "gaze_danger", "gaze_food", "gaze_company", "gaze_things", "gazed_at",
+                                        "cache_watched", "startle", "startle_east", "startle_south", "surge"))
+        self.assertEqual(WORD_KEPT_SENSE, len(SENSES) - 12)  # then gaze's five, cache_watched, the startle's three and the surge
         self.assertTrue(sim.own_to_do(WISH_BUILD))
         self.assertFalse(sim.own_to_do(WISH_NEAR))  # asking another to come is no word of its own
         speaker = self.simulation._add_agent(encode_dna("grazer"), 5, 5)

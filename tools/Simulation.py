@@ -26,7 +26,7 @@ from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FI
                          MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense,
                          VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM,
                          OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, WORD_KEPT_SENSE, IMAGINED_BITS,
-                         OTHER_FOCUS, GAZE_SENSES, CACHE_WATCHED_SENSE, STARTLE_SENSE, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
+                         OTHER_FOCUS, GAZE_SENSES, CACHE_WATCHED_SENSE, STARTLE_SENSE, SURGE_SENSE, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
 from tools.Brain import BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, BRAIN_MIN_WIDTH, INPUT_SIZE, MAX_DEPTH, MAX_WIDTH, WIDTH_STEP
 from tools.Genome import brain_genes, with_brain_genes
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
@@ -481,6 +481,17 @@ CACHE_SPOIL = 0.25
 SCHEMA_FORECAST = 1.0
 REFLECTION = 0.5
 STARTLE_RATE = 0.05
+# Initiative (see the C++ version's): pleasures got used to per action, joy in errors falling, the surge.
+REWARD_ADAPTATION = 0.5
+ADAPT_RATE = 0.05
+PROGRESS_JOY = 0.2
+PROGRESS_FAST = 0.1
+PROGRESS_SLOW = 0.01
+SURGE_THRESHOLD = 0.5
+SURGE_DECAY = 0.8
+SURGE_LEARN = 1.0
+SURGE_BOLD = 0.5
+SURGE_PERSIST = 0.3
 OTHER_FOCUS_FORESIGHT = 1.0  # how fast, of its foresight learning, it learns the focus the one whose gaze it sees turns to
 FOCUS_BOREDOM = 0.5  # the focus held last turn is this much less likely again per unit of boredom; as the C++ version's
 FOCUS_FATIGUE = 0.05  # its focus sensed this much dimmer each turn held past the first, up to FOCUS_DIM; as the C++ version's
@@ -1891,6 +1902,13 @@ class Bitzkey:
     carried_bone: int = 0
     carried_wood: int = 0
     boredom: float = 0.0  # see BOREDOM_RISE
+    habit: dict = field(default_factory=dict)  # by action, the reward it has lately brought (see REWARD_ADAPTATION)
+    error_fast: list = field(default_factory=lambda: [0.0] * 4)  # its foresight's error lately (see PROGRESS_JOY)
+    error_slow: list = field(default_factory=lambda: [0.0] * 4)  # and long since
+    progress: float = 0.0
+    surge: float = 0.0  # see SURGE_THRESHOLD
+    surge_turn: int = -1000
+    choice_kind: int = 0  # 1 the same as before, 2 new, 3 kept by a surge
     shelter_known: float = 0.0  # its memory of resting in a shelter, 0 to 1 after a day of it (see SHELTER_LONGING)
     road_known: float = 0.0  # its memory of going by road, 0 to 1 after a day of it (see ROAD_LONGING)
     hide: int = 0  # the hide it wears, by the index of the species it came from, 0 none; a body keeps it
@@ -2646,6 +2664,8 @@ class Bitzkey:
         """A temperament trait, as it is now, as a share of its full range. The feeble are drawn out of themselves, the old
         thrice as patient and twice as curious and infants twice as curious, each of a half plus the trait, up to 1."""
         value = share(self.mind[trait])
+        if trait == "fear" and self.surge > 0:  # emboldened (see SURGE_BOLD)
+            return value * (1.0 - max(0.0, min(1.0, SURGE_BOLD * self.surge)))
         if trait == "curiosity" and self.feeble:
             return min(1.0, 2.0 * (0.5 + value))
         if trait == "patience" and self.feeble and not self.infant:
@@ -5528,6 +5548,15 @@ class Simulation:
                     agent.change_size = sum(abs(change) for change in changes[index]) / len(FORESEEN)
                     agent.surprised_turn = self.turn
                     reward += SURPRISE_JOY * (0.5 + agent.feeling("curiosity")) * agent.surprise
+                    if PROGRESS_JOY > 0:  # its errors falling: joy in getting better (see PROGRESS_JOY)
+                        agent.progress = 0.0
+                        fast, slow = max(0.0, min(1.0, PROGRESS_FAST)), max(0.0, min(1.0, PROGRESS_SLOW))
+                        for thing, (change, foreseen) in enumerate(zip(changes[index], agent.expected)):
+                            error = abs(change - max(-1.0, min(1.0, foreseen)))
+                            agent.error_fast[thing] += fast * (error - agent.error_fast[thing])
+                            agent.error_slow[thing] += slow * (error - agent.error_slow[thing])
+                            agent.progress += max(0.0, agent.error_slow[thing] - agent.error_fast[thing])
+                        reward += PROGRESS_JOY * (0.5 + agent.feeling("curiosity")) * agent.progress
                     # Its agency, felt (see AGENCY): how much better its own deed pictured foresaw what came than nothing
                     # pictured; and its surprise as a share, 0 foreseen exactly. As the C++ version's.
                     if agent.expected_plain is not None:
@@ -5542,8 +5571,19 @@ class Simulation:
                 agent.call_part = agent.call_pleasure + CALL_HABIT * agent.habit_pull + SPEAK_AS_HEARD * agent.call_understood - self._call_cost(agent)
                 call_target = (limited_value(agent.call_whole) if CALL_BASELINE <= 0 else
                                limited_value((1 - CALL_BASELINE) * agent.call_whole + CALL_BASELINE * agent.call_part))
-                lessons[index] = (limited_value(reward + self._discount(agent) * max(valued[option] for option in options)),
-                                  reward, call_target)  # within the Value limit
+                if 0 <= agent.last_choice < len(ACTIONS) and not agent.last_forced:  # getting used to it (see REWARD_ADAPTATION)
+                    habit = agent.habit.get(agent.last_choice, 0.0)
+                    felt = reward
+                    if REWARD_ADAPTATION > 0:
+                        reward -= REWARD_ADAPTATION * (1.5 - agent.feeling("patience")) * max(0.0, habit)
+                    agent.habit[agent.last_choice] = habit + max(0.0, min(1.0, ADAPT_RATE)) * (felt - habit)
+                target = limited_value(reward + self._discount(agent) * max(valued[option] for option in options))
+                agent.surge *= max(0.0, min(1.0, SURGE_DECAY))  # the surge fades, and a turn far better than foreseen lifts it
+                if SURGE_THRESHOLD > 0 and agent.chosen_turn == self.turn - 1:
+                    excess = (target - agent.chosen_value) * (0.5 + agent.feeling("moodiness"))
+                    if excess > SURGE_THRESHOLD and excess > agent.surge:
+                        agent.surge, agent.surge_turn = min(1.0, excess), self.turn
+                lessons[index] = (target, reward, call_target)  # within the Value limit
                 if reward > 0:  # a lesson learnt from a choice that turned out well
                     self._experience(agent, "lesson")
         self._gauge_understanding(plans)  # how well each one's pointing was understood
@@ -5691,6 +5731,15 @@ class Simulation:
                         pick -= 0.01 + self._novelty(agent, option)
                         if pick < 0:
                             break
+            # Surging, it keeps to what it did (see SURGE_PERSIST); and how this choice stands to its last.
+            agent.choice_kind = 0
+            if (not peril and agent.surge > 0 and agent.last_choice >= 0 and choice != agent.last_choice and agent.last_choice in options
+                    and whim(agent.identifier ^ 0x53555247, self.turn) < SURGE_PERSIST * agent.surge):
+                choice, agent.choice_kind = agent.last_choice, 3
+            elif choice == agent.last_choice:
+                agent.choice_kind = 1
+            elif choice < len(ACTIONS) and agent.last_tried.get(ACTIONS[choice], 0) + BOREDOM_HORIZON < self.turn + 1:
+                agent.choice_kind = 2
             if not peril and len(options) > 1:  # the same few things weary it; something long undone, or a needed meal, refreshes it
                 fresh = 1.0 if self._hungry_meal(agent, choice) else self._novelty(agent, choice)
                 agent.boredom = max(0.0, min(1.0, agent.boredom + BOREDOM_RISE * (1.0 - fresh) - BOREDOM_RELIEF * fresh))
@@ -6705,6 +6754,7 @@ class Simulation:
         # its attention schema's foresight of its focus; and the kinds of thing it did not turn its focus to, dimmer.
         senses[AGENCY_SENSE] = agent.agency if AGENCY > 0 else 0.0
         senses[CACHE_WATCHED_SENSE] = 1.0 if agent.cache_watched else 0.0  # see CACHE_SPOIL
+        senses[SURGE_SENSE] = agent.surge  # see SURGE_THRESHOLD
         if agent.startle_turn == self.turn - 1:  # see STARTLE_RATE
             senses[STARTLE_SENSE], senses[STARTLE_SENSE + 1], senses[STARTLE_SENSE + 2] = 1.0, agent.startle_east, agent.startle_south
         senses[AGENCY_SENSE + 1] = agent.surprised_u
@@ -7650,7 +7700,8 @@ class Simulation:
         hunter = {"predator": PREDATOR_LEARNING, "omnivore": 1 + (PREDATOR_LEARNING - 1) / 2}.get(agent.species, 1.0)
         # An infant learns faster still, CHILD_PLASTICITY more again at the highest inborn intellect, in proportion below.
         plastic = 1 + CHILD_PLASTICITY * agent.inborn["intellect"] / TRAIT_MAX if agent.infant else 1.0
-        return LEARNING_RATE * (LEARNING_FLOOR + sharpness * (1 + LEARNING_BOOST * sharpness)) * hunter * plastic
+        surging = 1 + max(0.0, SURGE_LEARN) * agent.surge  # a surge quickens it (see SURGE_LEARN)
+        return LEARNING_RATE * (LEARNING_FLOOR + sharpness * (1 + LEARNING_BOOST * sharpness)) * hunter * plastic * surging
 
     def _learn(self, agent: Bitzkey, target: float, outcome: float, replay: bool = False) -> None:
         """Learn from its own last choice, by TD(lambda), so the choices before it share in what came of it; its
