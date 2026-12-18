@@ -1466,7 +1466,7 @@ Default **0.01**; from 0 to 1, in steps of 0.005.
 
 How much better than foreseen a turn must go, scaled by moodiness, for a surge; 0 for none.
 
-Default **0.5**; from 0 to 5, in steps of 0.1.
+Default **1.5**; from 0 to 5, in steps of 0.1.
 
 #### 6.27.11 Surge decay (`SURGE_DECAY`)
 
