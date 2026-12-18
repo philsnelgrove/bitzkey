@@ -760,8 +760,10 @@ class Brain:
             raise ValueError(f"Expected {INPUT_SIZE} inputs, got {activation.size}.")
         activation = read_senses(activation)
         activations = [activation]
+        nonzero = np.flatnonzero(activation)  # the first layer adds up only the senses not 0, pairwise over them
         for index, (weights, biases) in enumerate(self.layers):
-            worked = _tanh((weights * activation).sum(axis=1) + biases)
+            summed = (weights[:, nonzero] * activation[nonzero]).sum(axis=1) if index == 0 else (weights * activation).sum(axis=1)
+            worked = _tanh(summed + biases)
             activation = worked + activation if self.skips and index else worked  # with skips, added to what it was given
             activations.append(activation)
         return activations
