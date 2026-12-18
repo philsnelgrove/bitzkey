@@ -5553,6 +5553,8 @@ class Simulation:
                         fast, slow = max(0.0, min(1.0, PROGRESS_FAST)), max(0.0, min(1.0, PROGRESS_SLOW))
                         for thing, (change, foreseen) in enumerate(zip(changes[index], agent.expected)):
                             error = abs(change - max(-1.0, min(1.0, foreseen)))
+                            if agent.error_fast[thing] == 0.0 and agent.error_slow[thing] == 0.0:  # its first: both start there
+                                agent.error_fast[thing] = agent.error_slow[thing] = error
                             agent.error_fast[thing] += fast * (error - agent.error_fast[thing])
                             agent.error_slow[thing] += slow * (error - agent.error_slow[thing])
                             agent.progress += max(0.0, agent.error_slow[thing] - agent.error_fast[thing])
