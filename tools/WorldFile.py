@@ -334,6 +334,10 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
                          agent.heard_promise_from, agent.heard_promise_turn],  # see PROMISE_TURNS and FIGHT_DEFEAT
         "gaze": [agent.gazer, agent.gazer_turn, agent.gazer_focus, int(agent.gazed_at), agent.other_focus_turn],  # see GAZE_SENSE
         "other_focus": [float(v) for v in agent.other_focus],  # see OTHER_FOCUS_FORESIGHT
+        "self_aware": [agent.forecast_turn, agent.forecast_senses_turn, agent.last_senses_turn, int(agent.cache_watched),
+                       agent.dug_watched_turn, agent.startle_turn, int(agent.reflected)],  # see SCHEMA_FORECAST, CACHE_SPOIL
+        "self_aware_values": [*(float(v) for v in agent.forecast), agent.startle_east, agent.startle_south],
+        "forecast_senses": numbers.senses(agent.forecast_senses) if agent.forecast_senses_turn >= 0 and agent.forecast_senses is not None else None,
         "wished_mating": [agent.breed_wish_from, agent.breed_wish_turn, agent.wished_mating_turn, agent.wished_mating_taught_turn,
                           agent.breed_come_deed, agent.wished_came_turn, agent.wished_came_taught_turn, *[int(v) for v in agent.breed_wish_outputs]],
         "breed_wish_senses": (numbers.senses(agent.breed_wish_senses) if agent.breed_wish_senses is not None
@@ -611,6 +615,14 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
     if gaze is not None and len(gaze) >= 5:  # see GAZE_SENSE; none for a world saved before
         agent.gazer, agent.gazer_turn, agent.gazer_focus = int(gaze[0]), int(gaze[1]), int(gaze[2])
         agent.gazed_at, agent.other_focus_turn = bool(gaze[3]), int(gaze[4])
+    if record.get("self_aware") is not None and len(record["self_aware"]) >= 7:  # see SCHEMA_FORECAST, CACHE_SPOIL
+        a, v = record["self_aware"], record["self_aware_values"]
+        agent.forecast_turn, agent.forecast_senses_turn, agent.last_senses_turn = int(a[0]), int(a[1]), int(a[2])
+        agent.cache_watched, agent.dug_watched_turn, agent.startle_turn, agent.reflected = bool(a[3]), int(a[4]), int(a[5]), bool(a[6])
+        agent.forecast = [float(x) for x in v[:4]]
+        agent.startle_east, agent.startle_south = float(v[4]), float(v[5])
+        if record.get("forecast_senses") is not None:
+            agent.forecast_senses = numbers.senses(record["forecast_senses"])
     if record.get("other_focus") is not None:  # see OTHER_FOCUS_FORESIGHT
         agent.other_focus = [float(v) for v in record["other_focus"]][:4] + [0.0] * max(0, 4 - len(record["other_focus"]))
     mated = record.get("wished_mating")
@@ -923,6 +935,8 @@ def world_bytes(simulation: Simulation) -> bytes:
         "fires": [[x, y, until, lighter, simulation.cooked_on.get((x, y), -world.DAY_LENGTH - 1)] for (x, y), (until, lighter) in sorted(simulation.fires.items(), key=lambda fire: (fire[0][1], fire[0][0])) if until > simulation.turn],
         "stones_scattered": simulation.stones_scattered,
         "relief": "".join(str(simulation.relief.get((x, y), 0)) for y in range(simulation.height) for x in range(simulation.width)),  # see TERRAIN_RIDGES
+        "caches": [[y * simulation.width + x, c["meat"], c["fruit"], c["maker"], 0, 0, c["turn"], int(c["watched"]), list(c["watchers"])]
+                   for (x, y), c in sorted(simulation.caches.items())],  # see CACHE_SPOIL
         "piles": [[x, y, simulation.meat_piles.get((x, y), 0), simulation.fruit_piles.get((x, y), 0),
                    simulation.pile_turns.get((x, y, True), 0) if (x, y) in simulation.meat_piles else 0,
                    simulation.pile_turns.get((x, y, False), 0) if (x, y) in simulation.fruit_piles else 0]
@@ -1037,6 +1051,8 @@ def _world_from(record: Mapping, numbers: _Reader, format_: int) -> Simulation:
     simulation.random.setstate((3, (*state["mt"], state["index"]), state["gauss_next"]))
     width = simulation.width
     simulation.grass = {(index % width, index // width): tufts for index, tufts in enumerate(record["grass"]) if tufts}
+    simulation.caches = {(c[0] % width, c[0] // width): {"meat": c[1], "fruit": c[2], "maker": c[3], "turn": c[6], "watched": bool(c[7]), "watchers": list(c[8])}
+                         for c in record.get("caches", ())}  # see CACHE_SPOIL
     piles = record.get("piles", ())  # none in a world saved before piles
     simulation.meat_piles = {(pile[0], pile[1]): pile[2] for pile in piles if pile[2] > 0}  # none below nothing, as an old bug left some
     simulation.fruit_piles = {(pile[0], pile[1]): pile[3] for pile in piles if pile[3] > 0}

@@ -26,7 +26,7 @@ from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FI
                          MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense,
                          VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM,
                          OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, WORD_KEPT_SENSE, IMAGINED_BITS,
-                         OTHER_FOCUS, GAZE_SENSES, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
+                         OTHER_FOCUS, GAZE_SENSES, CACHE_WATCHED_SENSE, STARTLE_SENSE, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
 from tools.Brain import BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, BRAIN_MIN_WIDTH, INPUT_SIZE, MAX_DEPTH, MAX_WIDTH, WIDTH_STEP
 from tools.Genome import brain_genes, with_brain_genes
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
@@ -476,6 +476,11 @@ FOCUS_DIM = 0.25
 GAZE_SENSE = 1.0  # gaze, body language: the kind the nearest in sight looked at last turn, and whether at it; as the C++ version's
 GAZE_RANGE = 4  # how many steps away gaze is read
 GAZE_WARNING = 0.3  # a blow from one seen looking at the struck the turn before is this much likelier to miss
+# Self-awareness pressures (see the C++ version's): hidden stores, the schema as a forecast, reflections, startles.
+CACHE_SPOIL = 0.25
+SCHEMA_FORECAST = 1.0
+REFLECTION = 0.5
+STARTLE_RATE = 0.05
 OTHER_FOCUS_FORESIGHT = 1.0  # how fast, of its foresight learning, it learns the focus the one whose gaze it sees turns to
 FOCUS_BOREDOM = 0.5  # the focus held last turn is this much less likely again per unit of boredom; as the C++ version's
 FOCUS_FATIGUE = 0.05  # its focus sensed this much dimmer each turn held past the first, up to FOCUS_DIM; as the C++ version's
@@ -1936,6 +1941,17 @@ class Bitzkey:
     gazed_at: bool = False
     other_focus: list = field(default_factory=lambda: [0.0] * 4)  # that one's focus as it foresaw it (see OTHER_FOCUS_FORESIGHT)
     other_focus_turn: int = -1
+    reflected: bool = False  # the gaze it saw was its own (see REFLECTION)
+    forecast: list = field(default_factory=lambda: [0.0] * 4)  # its schema of the turn before (see SCHEMA_FORECAST)
+    forecast_turn: int = -1
+    forecast_senses: object = None
+    forecast_senses_turn: int = -1
+    last_senses_turn: int = -1
+    cache_watched: bool = False  # see CACHE_SPOIL
+    dug_watched_turn: int = -1
+    startle_turn: int = -1  # see STARTLE_RATE
+    startle_east: float = 0.0
+    startle_south: float = 0.0
     last_tried: dict = field(default_factory=dict)  # the turn after it last chose each action
     carried_seed: int = 0  # kept from raw fruit it ate, up to its capacity, and no weight to it
     crafts: int = 0  # a bit for each craft it has discovered
@@ -3037,6 +3053,7 @@ class Simulation:
         self.shelters: set[tuple[int, int]] = set()
         self.relief: dict[tuple[int, int], int] = {}  # each ridge (1) and thicket (2) square (see TERRAIN_RIDGES)
         self.relief_grown = False
+        self.caches: dict = {}  # hidden stores by square: meat, fruit, maker, turn, watched, watchers (see CACHE_SPOIL)
         self.windfalls: list[list] = []  # those lying: x, y, kind, turn, eaters, told eaters
         self.windfall_tally = {"made": 0, "gone": 0, "found": 0, "eaters": 0, "told_eaters": 0, "told": 0, "told_of_windfalls": 0}
         # How told places ended, since loaded (see _settle_told), as the C++ version's FollowTally.
@@ -5162,6 +5179,9 @@ class Simulation:
         self._settle_told()
         self._settle_windfalls()
         self._drop_windfall()
+        if self.caches:
+            self.dig_caches()
+        self._startle_all()
         self._go_fallow()
         self._rot_works()
         for agent in self.agents:  # bodies rotted away, not eaten to the last portion, may feed a new plant
@@ -6027,6 +6047,7 @@ class Simulation:
                     agent.other_target, agent.other_guess = situation["known_one"], guessed(OTHER_CHOICE)
                 agent.gazer, agent.gazer_focus = situation.get("gazer", -1), situation.get("gazer_focus", -1)
                 agent.gazed_at = bool(situation.get("gazed_at", False))
+                agent.reflected = bool(situation.get("reflected", False))
                 agent.gazer_turn = self.turn if agent.gazer >= 0 else -1
                 if OTHER_FOCUS_FORESIGHT > 0 and agent.gazer >= 0:  # see OTHER_FOCUS_FORESIGHT
                     agent.other_focus = [float(calls_valued[OTHER_FOCUS + kind]) for kind in range(FOCUS_KINDS)]
@@ -6043,9 +6064,13 @@ class Simulation:
                             break
                     agent.focus_held = agent.focus_held + 1 if agent.focus_turn == self.turn - 1 and picked - FOCUS == agent.focus else 1
                     agent.prior_focus, agent.focus, agent.focus_turn = agent.focus, picked - FOCUS, self.turn
+                    agent.forecast, agent.forecast_turn = agent.schema, agent.schema_turn  # see SCHEMA_FORECAST
                     agent.schema = [max(0.0, min(1.0, calls_valued[SCHEMA + kind])) for kind in range(FOCUS_KINDS)]
                     agent.schema_turn = self.turn
+            if SCHEMA_FORECAST > 0:
+                agent.forecast_senses, agent.forecast_senses_turn = agent.last_senses, (agent.last_senses_turn if agent.last_senses is not None else -1)
             agent.last_senses = senses
+            agent.last_senses_turn = self.turn
             agent.prior_choice = agent.last_choice
             agent.last_choice = choice
             agent.last_forced = len(options) == 1
@@ -6456,6 +6481,8 @@ class Simulation:
         if herd_middle is not None and agent.carried_meat + agent.carried_fruit + agent.cooked_meat + agent.cooked_fruit > 0:
             store = self._herd_store(agent, herd_middle, sight)
             available.add("store_food")
+        if CACHE_SPOIL > 0 and not self.sea(agent.x, agent.y) and agent.carried_meat + agent.carried_fruit > 0:
+            available.add("cache")  # see CACHE_SPOIL
         alert_to = None
         if herd and ALERTS:  # with a herd to tell: a grazer of a hunter it sees, a hunter of a fresh kill it sees
             if agent.species == "grazer" and seen_hunter is not None:
@@ -6652,7 +6679,7 @@ class Simulation:
                     for seen, sense in enumerate(OUTSIDE_SENSES):
                         if seen != pointed:
                             senses[sense] *= 1 - min(1.0, ATTENTION)
-        gazer_id, gazer_focus, gazed_at = -1, -1, False
+        gazer_id, gazer_focus, gazed_at, reflected = -1, -1, False, False
         if GAZE_SENSE > 0 and GAZE_RANGE > 0:  # gaze (see GAZE_SENSE); as the C++ version's
             gazer, nearest = None, 0
             for other in self._nearby(agent, min(sight, GAZE_RANGE)):
@@ -6664,14 +6691,22 @@ class Simulation:
                 steps = abs(other.x - agent.x) + abs(other.y - agent.y)
                 if gazer is None or steps < nearest:
                     gazer, gazer_focus, nearest = other, focus, steps
+            own = self._focus_last_turn(agent)  # still water beside it: itself as the nearest gaze (see REFLECTION)
+            if REFLECTION > 0 and own >= 0 and not self.sea(agent.x, agent.y) and whim(agent.identifier ^ 0x3E7, self.turn) < REFLECTION:
+                if any(self.sea(agent.x + dx, agent.y + dy) for dy in (-1, 0, 1) for dx in (-1, 0, 1)):
+                    gazer, gazer_focus = agent, own
+            reflected = gazer is agent
             if gazer is not None:
                 senses[GAZE_SENSES + gazer_focus] = 1.0
                 gazer_id = gazer.identifier
-                gazed_at = self._looks_at(gazer, agent)
+                gazed_at = gazer_focus == FOCUS_COMPANY if reflected else self._looks_at(gazer, agent)
                 senses[GAZE_SENSES + FOCUS_KINDS] = 1.0 if gazed_at else 0.0
         # The self-model (see SELF_FORESIGHT): its agency and surprise as last judged, how surprised it foresaw it would be,
         # its attention schema's foresight of its focus; and the kinds of thing it did not turn its focus to, dimmer.
         senses[AGENCY_SENSE] = agent.agency if AGENCY > 0 else 0.0
+        senses[CACHE_WATCHED_SENSE] = 1.0 if agent.cache_watched else 0.0  # see CACHE_SPOIL
+        if agent.startle_turn == self.turn - 1:  # see STARTLE_RATE
+            senses[STARTLE_SENSE], senses[STARTLE_SENSE + 1], senses[STARTLE_SENSE + 2] = 1.0, agent.startle_east, agent.startle_south
         senses[AGENCY_SENSE + 1] = agent.surprised_u
         senses[AGENCY_SENSE + 2] = agent.unsure
         senses[WORD_KEPT_SENSE] = agent.word_kept if PROMISE_TURNS > 0 else 0.0
@@ -6835,7 +6870,7 @@ class Simulation:
             senses[NAMED_SENSE + 1] = 0.0
         situation = {"meant": meant, "pointed": pointed, "pointed_from": pointed_from, "attend_to": attend_to, "attend_known": attend_known, "watched": watched_by,"envy": envied, "claim_from": claim_from, "claim": claim, "gift_to": gift_to, "gift": gift, "trade_with": trade_with, "wanted": wanted_good, "offered": offered_good, "teacher_steps": -1 if teacher is None else abs(teacher.x - agent.x) + abs(teacher.y - agent.y),
                      "mate": mate, "nurseries": nurseries, "young_near": young, "young": own_young, "prey": target, "threat": threat,
-                     "threats": len(threats), "known_one": int(known_found.get("known_one", -1)), "gazer": gazer_id, "gazer_focus": gazer_focus, "gazed_at": gazed_at, "inner_voice": agent.inner_heard_turn == self.turn, "annoyed_by": annoyed_by, "answers": [agent.heed_answer, -1], "babbled": False, "babble_addressed": False, "heard_from": heard_from, "loudest_from": caller, "loudest_sounds": ([caller.call - FIRST_CALL, *caller.sounds] if caller is not None and caller.call >= FIRST_CALL else None), "quarry": quarry, "shoot_at": shoot_at, "practise_on": practise_on, "hunter": hunter, "suitor": suitor, "suitor_at": suitor and (suitor.x, suitor.y),
+                     "threats": len(threats), "known_one": int(known_found.get("known_one", -1)), "gazer": gazer_id, "gazer_focus": gazer_focus, "gazed_at": gazed_at, "reflected": reflected, "inner_voice": agent.inner_heard_turn == self.turn, "annoyed_by": annoyed_by, "answers": [agent.heed_answer, -1], "babbled": False, "babble_addressed": False, "heard_from": heard_from, "loudest_from": caller, "loudest_sounds": ([caller.call - FIRST_CALL, *caller.sounds] if caller is not None and caller.call >= FIRST_CALL else None), "quarry": quarry, "shoot_at": shoot_at, "practise_on": practise_on, "hunter": hunter, "suitor": suitor, "suitor_at": suitor and (suitor.x, suitor.y),
                      "grass": grass, "grass_here": grass_here, "carrion": carrion, "kill": kill, "flora": flora, "assailant": assailant, "rivalry": agent.rivalry, "kin": kin,
                      "others": others, "defend_target": defend_target, "for_herd": assailant is None,
                      "herd": herd, "herd_near": herd_near, "herd_middle": herd_middle, "store": store, "fletch_for": fletch_for,
@@ -7702,7 +7737,10 @@ class Simulation:
         if FOCUS_DIM > 0 and agent.focus_turn == self.turn - 1 and agent.focus >= 0:
             lesson(FOCUS + agent.focus, target, base)
             kind = self.turn % FOCUS_KINDS
-            lesson(SCHEMA + kind, 1.0 if kind == agent.focus else 0.0, rate * SELF_FORESIGHT)
+            if SCHEMA_FORECAST <= 0:
+                lesson(SCHEMA + kind, 1.0 if kind == agent.focus else 0.0, rate * SELF_FORESIGHT)
+            elif agent.forecast_senses_turn == self.turn - 2 and agent.forecast_senses is not None and rate * SELF_FORESIGHT > 0:
+                agent.brain.learn(agent.forecast_senses, SCHEMA + kind, 1.0 if kind == agent.focus else 0.0, rate * SELF_FORESIGHT)
         if OTHER_FOCUS_FORESIGHT > 0 and agent.other_focus_turn == self.turn - 1 and agent.gazer >= 0:  # see OTHER_FOCUS_FORESIGHT
             other = self.find_agent(agent.gazer)
             if other is not None and other.alive:
@@ -9053,6 +9091,8 @@ class Simulation:
             agent.last_action = "herded"
         elif action == "store_food":
             self._provision(agent, situation["store"])
+        elif action == "cache":
+            self._cache_food(agent)
         elif action == "craft_arrows":
             self._craft_arrows(agent, situation["fletch_for"])
         elif action == "revisit":
@@ -11251,10 +11291,76 @@ class Simulation:
             if draw(10000) < int(max(0.0, min(100.0, RIDGE_CAVES)) * 100):
                 self.shelters.add(square)
 
+    def cache_at(self, x: int, y: int, kind: str) -> int:
+        cache = self.caches.get((x, y))
+        return 0 if cache is None else cache["meat"] if kind == "meat" else cache["fruit"] if kind == "fruit" else 0
+
+    def _cache_food(self, agent: Bitzkey) -> None:
+        """Its raw food buried where it stands, hidden; it and any whose gaze was on it know the place (see CACHE_SPOIL).
+        As the C++ version's cache_food."""
+        if agent.carried_meat + agent.carried_fruit <= 0:
+            agent.last_action = "had nothing to bury"
+            return
+        cache = self.caches.setdefault((agent.x, agent.y), {"meat": 0, "fruit": 0, "maker": -1, "turn": 0, "watched": False, "watchers": []})
+        cache["meat"] += agent.carried_meat
+        cache["fruit"] += agent.carried_fruit
+        kind = "meat" if cache["meat"] >= cache["fruit"] else "fruit"
+        agent.carried_meat = agent.carried_fruit = 0
+        cache["turn"] = self.turn
+        if cache["maker"] < 0:
+            cache["maker"] = agent.identifier
+
+        def know(knower: Bitzkey) -> None:
+            if knower.told_follow[0] >= 0 and knower is not agent:
+                return
+            knower.told_place = (kind, agent.x, agent.y, self.turn + max(STASH_MEMORY, 1))
+        know(agent)
+        watched = False
+        if GAZE_SENSE > 0 and GAZE_RANGE > 0:
+            for other in self._nearby(agent, GAZE_RANGE):
+                if other is agent or not other.alive or other.species == "plant" or not self._looks_at(other, agent):
+                    continue
+                watched = True
+                if other.identifier not in cache["watchers"]:
+                    cache["watchers"].append(other.identifier)
+                know(other)
+        cache["watched"] = cache["watched"] or watched
+        agent.cache_watched = watched
+        agent.last_action = "buried food, watched" if watched else "buried food"
+
+    def dig_caches(self) -> None:
+        """One standing on a store, not its maker as it buries, finds it: a pile now; one left too long is gone."""
+        lasts = int(PILE_LASTS * CORPSE_TURNS / max(CACHE_SPOIL, 1e-9))
+        for (x, y), cache in list(self.caches.items()):
+            finder = None
+            for other in [a for a in self.living if a.x == x and a.y == y]:
+                if not other.alive or other.species == "plant" or (other.identifier == cache["maker"] and cache["turn"] == self.turn):
+                    continue
+                finder = other
+                if other.identifier == cache["maker"]:
+                    break
+            if finder is not None:
+                self._add_to_pile(self.meat_piles, (x, y), cache["meat"])
+                self._add_to_pile(self.fruit_piles, (x, y), cache["fruit"])
+                self._any_piles = True
+                del self.caches[(x, y)]
+            elif self.turn - cache["turn"] > lasts:
+                del self.caches[(x, y)]
+
+    def _startle_all(self) -> None:
+        """A sudden snap near an animal, at the rule's chance, from a way of its own (see STARTLE_RATE)."""
+        if STARTLE_RATE <= 0:
+            return
+        for agent in self.living:
+            if agent.species == "plant" or whim(agent.identifier ^ 0x5A17, self.turn) >= STARTLE_RATE:
+                continue
+            angle = 2 * math.pi * whim(agent.identifier ^ 0xA11CE, self.turn)
+            agent.startle_turn, agent.startle_east, agent.startle_south = self.turn, math.cos(angle), math.sin(angle)
+
     def _told_pile(self, agent: Bitzkey, kind: str) -> tuple[int, int] | None:
         """The told place of that kind (see TOLD_MEMORY), still lying."""
         told, x, y, until = agent.told_place
-        if (TOLD_MEMORY <= 0 and STASH_MEMORY <= 0) or told != kind or until < self.turn or getattr(self, kind + "_piles").get((x, y), 0) <= 0:
+        if (TOLD_MEMORY <= 0 and STASH_MEMORY <= 0) or told != kind or until < self.turn or getattr(self, kind + "_piles").get((x, y), 0) + self.cache_at(x, y, kind) <= 0:
             return None
         return x, y
 
@@ -11337,7 +11443,7 @@ class Simulation:
             hearer.told_follow = (start, min(closest, steps), windfall)
             if steps <= 1:
                 self._end_told(hearer, "arrived")
-            elif getattr(self, kind + "_piles").get((x, y), 0) <= 0:
+            elif getattr(self, kind + "_piles").get((x, y), 0) + self.cache_at(x, y, kind) <= 0:
                 self._end_told(hearer, "gone_first")
             elif until < self.turn:
                 self._end_told(hearer, "lapsed")

@@ -14,7 +14,7 @@ from tools.Genome import (BODY_TRAITS, SPECIES, TEMPERAMENT, TEMPERATURES, TRAIT
 ACTIONS = ("eat", "forage", "browse", "uproot", "scavenge", "feast", "rest", "court", "breed", "hunt", "attack", "defend",
            "flee", "herd", "go_north", "go_south", "go_east", "go_west", "walk_north", "walk_south", "walk_east",
            "walk_west", "revisit", "feed_young", "teach", "take_meat", "take_fruit", "drop_meat", "drop_fruit", "eat_pile", "eat_carried",
-           "take_stone", "take_bone", "take_wood", "drop_stone", "drop_bone", "drop_wood", "dress", "make_bone_axe", "make_bone_armour", "make_club", "make_wood_armour", "make_stone_axe", "make_bow", "make_wagon", "take_gear", "drop_weapon", "drop_armour", "cut", "dig", "light_fire", "feed_fire", "cook", "construct", "eat_seed", "plant_seed", "build_road", "eat_marrow", "fertilize", "skin", "demand", "steal", "give", "offer", "shoot", "practise", "tutor", "hitch", "unhitch", "store_food", "craft_arrows", "address", "learn", "confide", "challenge")
+           "take_stone", "take_bone", "take_wood", "drop_stone", "drop_bone", "drop_wood", "dress", "make_bone_axe", "make_bone_armour", "make_club", "make_wood_armour", "make_stone_axe", "make_bow", "make_wagon", "take_gear", "drop_weapon", "drop_armour", "cut", "dig", "light_fire", "feed_fire", "cook", "construct", "eat_seed", "plant_seed", "build_road", "eat_marrow", "fertilize", "skin", "demand", "steal", "give", "offer", "shoot", "practise", "tutor", "hitch", "unhitch", "store_food", "craft_arrows", "address", "learn", "confide", "challenge", "cache")
 # Alongside its action, every animal that thinks keeps silent or calls: the alert, to its herd, of a hunter (grazers)
 # or a fresh kill (hunters) it sees, or one of five calls that mean only what its kind come to make of them, heard by
 # all close enough. A brain values them as it values its actions, after them, and learns them the same way.
@@ -307,11 +307,15 @@ SENSES = (
     # Gaze, body language (see GAZE_SENSE): the kind the nearest animal in its sight looked at last turn, and whether at
     # it. As the C++ version's.
     "gaze_danger", "gaze_food", "gaze_company", "gaze_things", "gazed_at",
+    # Seen as it last cached (see CACHE_SPOIL), and a sudden snap with where from (see STARTLE_RATE). As the C++ version's.
+    "cache_watched", "startle", "startle_east", "startle_south",
 )
 INPUT_SIZE = len(SENSES)
 HEARD_WISH_SENSE = SENSES.index("heard_wish_near")
 WORD_KEPT_SENSE = SENSES.index("word_kept")  # then "fights_won"
 GAZE_SENSES = SENSES.index("gaze_danger")  # then the other three kinds, then "gazed_at" (see GAZE_SENSE)
+CACHE_WATCHED_SENSE = SENSES.index("cache_watched")
+STARTLE_SENSE = SENSES.index("startle")  # then "startle_east", "startle_south"
 GEAR_SENSES = SENSES.index("my_weapon")  # then "my_armour", "their_weapon", "their_armour", "their_hide" (see GEAR_SENSE)
 AGENCY_SENSE = SENSES.index("agency")  # then "surprised", "unsure" and the schema's four (see SELF_FORESIGHT)
 MEMORY_SENSE = SENSES.index("memory_1")  # the first sense of what the memory held
@@ -382,7 +386,7 @@ SPARSE_SENSES = frozenset((
     *(f"heard_{place}_{sound}" for place in ("fourth", "fifth", "sixth") for sound in range(1, 6)),
     *(f"{side}_unit_{place}_{kind}" for side in ("said", "heard") for place in range(1, 5) for kind in UNIT_KIND_NAMES),
     *(f"heard_{wish}" for wish in WISHES),
-    "my_weapon", "my_armour", "their_weapon", "their_armour", "their_hide", "gazed_at"))
+    "my_weapon", "my_armour", "their_weapon", "their_armour", "their_hide", "gazed_at", "cache_watched", "startle"))
 _READ_SCALE = np.array([1.0 if name in SIGNED_SENSES else 2.0 for name in SENSES])
 _READ_SHIFT = np.array([0.0 if name in SIGNED_SENSES or name in SPARSE_SENSES else -1.0 for name in SENSES])
 

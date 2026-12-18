@@ -216,7 +216,7 @@ class BrainTests(unittest.TestCase):
         self.assertLess(changes[1], changes[0] - 0.1)
 
     def test_there_are_236_senses(self):
-        self.assertEqual(INPUT_SIZE, 582)
+        self.assertEqual(INPUT_SIZE, 588)
 
     def test_a_childs_brain_is_made_exactly_as_the_cpp_version_makes_it_from_the_same_seed(self):
         rng = random.Random(7)
@@ -225,9 +225,9 @@ class BrainTests(unittest.TestCase):
         # As bitzkey_cpp's Brain::inherit makes them, to the last bit.
         self.assertEqual([float(child.layers[0][0][3][11]), float(child.layers[0][0][44][89]), float(child.layers[1][1][20]),
                           float(child.layers[2][0][5][7]), float(child.output_weights[23][44]), float(child.output_biases[3])],
-                         [-0.08497353015976403, -0.032633670854276375, 0.034122325264449915, 0.20333392033713635,
-                          -0.00022343574601680824, 3.190065723991892e-05])  # the output layer held in hundredths; re-pinned for 582 inputs, 246 outputs (gaze)
-        self.assertEqual(rng.random(), 0.9800185853937827)  # one draw of the world's for the child
+                         [0.044037267498736307, -0.098555606574371624, 0.049931789277263154, -0.1410242732721993,
+                          -0.0012406890838702967, 0.0017820060263599724])  # the output layer held in hundredths; re-pinned for 588 inputs, 247 outputs (3.293)
+        self.assertEqual(rng.random(), 0.60200409565816249)  # one draw of the world's for the child
 
     @patch("tools.Brain.BRAIN_SKIPS", 0.0)  # a skip gained rescales the layers past the first, not a mutation
     def test_a_childs_brain_is_its_parents_nudged_by_normal_mutations_of_the_mutations_size(self):
