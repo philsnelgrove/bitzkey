@@ -487,7 +487,9 @@ ADAPT_RATE = 0.05
 PROGRESS_JOY = 0.2
 PROGRESS_FAST = 0.1
 PROGRESS_SLOW = 0.01
-SURGE_THRESHOLD = 1.5
+SURGE_THRESHOLD = 2.5
+SURGE_BASELINE = 0.02  # how fast its usual gap and spread move
+SURGE_SPREAD_FLOOR = 0.05  # the least spread a gap is judged by
 SURGE_DECAY = 0.8
 SURGE_LEARN = 1.0
 SURGE_BOLD = 0.5
@@ -1907,6 +1909,8 @@ class Bitzkey:
     error_slow: list = field(default_factory=lambda: [0.0] * 4)  # and long since
     progress: float = 0.0
     surge: float = 0.0  # see SURGE_THRESHOLD
+    gap_mean: float = 0.0  # its usual gap and spread (see SURGE_THRESHOLD); spread 0 until its first
+    gap_spread: float = 0.0
     surge_turn: int = -1000
     choice_kind: int = 0  # 1 the same as before, 2 new, 3 kept by a surge
     shelter_known: float = 0.0  # its memory of resting in a shelter, 0 to 1 after a day of it (see SHELTER_LONGING)
@@ -5582,9 +5586,16 @@ class Simulation:
                 target = limited_value(reward + self._discount(agent) * max(valued[option] for option in options))
                 agent.surge *= max(0.0, min(1.0, SURGE_DECAY))  # the surge fades, and a turn far better than foreseen lifts it
                 if SURGE_THRESHOLD > 0 and agent.chosen_turn == self.turn - 1:
-                    excess = (target - agent.chosen_value) * (0.5 + agent.feeling("moodiness"))
-                    if excess > SURGE_THRESHOLD and excess > agent.surge:
-                        agent.surge, agent.surge_turn = min(1.0, excess), self.turn
+                    gap = target - agent.chosen_value
+                    if agent.gap_spread <= 0:  # its first: the usual starts there, generously spread
+                        agent.gap_mean, agent.gap_spread = gap, 0.25
+                    else:
+                        excess = (gap - agent.gap_mean) / max(agent.gap_spread, SURGE_SPREAD_FLOOR) * (0.5 + agent.feeling("moodiness"))
+                        lift = min(1.0, excess / (2.0 * SURGE_THRESHOLD))
+                        if excess > SURGE_THRESHOLD and lift > agent.surge:
+                            agent.surge, agent.surge_turn = lift, self.turn
+                        agent.gap_spread += SURGE_BASELINE * (abs(gap - agent.gap_mean) - agent.gap_spread)
+                        agent.gap_mean += SURGE_BASELINE * (gap - agent.gap_mean)
                 lessons[index] = (target, reward, call_target)  # within the Value limit
                 if reward > 0:  # a lesson learnt from a choice that turned out well
                     self._experience(agent, "lesson")

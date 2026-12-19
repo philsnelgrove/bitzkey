@@ -338,7 +338,7 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
                        agent.dug_watched_turn, agent.startle_turn, int(agent.reflected)],  # see SCHEMA_FORECAST, CACHE_SPOIL
         "self_aware_values": [*(float(v) for v in agent.forecast), agent.startle_east, agent.startle_south],
         "initiative": [agent.surge, float(agent.surge_turn), float(agent.choice_kind), agent.progress, *(float(v) for v in agent.error_fast),
-                       *(float(v) for v in agent.error_slow)],  # see SURGE_THRESHOLD, PROGRESS_JOY
+                       *(float(v) for v in agent.error_slow), agent.gap_mean, agent.gap_spread],  # see SURGE_THRESHOLD, PROGRESS_JOY
         "habit": [float(agent.habit.get(action, 0.0)) for action in range(len(ACTIONS))],  # see REWARD_ADAPTATION
         "forecast_senses": numbers.senses(agent.forecast_senses) if agent.forecast_senses_turn >= 0 and agent.forecast_senses is not None else None,
         "wished_mating": [agent.breed_wish_from, agent.breed_wish_turn, agent.wished_mating_turn, agent.wished_mating_taught_turn,
@@ -630,6 +630,8 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
         v = record["initiative"]
         agent.surge, agent.surge_turn, agent.choice_kind, agent.progress = float(v[0]), int(v[1]), int(v[2]), float(v[3])
         agent.error_fast, agent.error_slow = [float(x) for x in v[4:8]], [float(x) for x in v[8:12]]
+        if len(v) >= 14:  # none before 1.225.3
+            agent.gap_mean, agent.gap_spread = float(v[12]), float(v[13])
         agent.habit = {action: float(h) for action, h in enumerate(record.get("habit") or []) if h != 0.0}
     if record.get("other_focus") is not None:  # see OTHER_FOCUS_FORESIGHT
         agent.other_focus = [float(v) for v in record["other_focus"]][:4] + [0.0] * max(0, 4 - len(record["other_focus"]))
