@@ -28,7 +28,6 @@ from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FI
                          OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, WORD_KEPT_SENSE, IMAGINED_BITS,
                          OTHER_FOCUS, GAZE_SENSES, CACHE_WATCHED_SENSE, STARTLE_SENSE, SURGE_SENSE, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
 from tools.Brain import BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, BRAIN_MIN_WIDTH, INPUT_SIZE, MAX_DEPTH, MAX_WIDTH, WIDTH_STEP
-import tools.Brain as _brain_module  # its live TEMPERATURE (see FOCUS_BOREDOM)
 from tools.Genome import brain_genes, with_brain_genes
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
                           inherit_mind,
@@ -6117,10 +6116,10 @@ class Simulation:
                     agent.other_focus = [float(calls_valued[OTHER_FOCUS + kind]) for kind in range(FOCUS_KINDS)]
                     agent.other_focus_turn = self.turn
                 if FOCUS_DIM > 0:
-                    odds = dict(choice_odds(calls_valued, [FOCUS + kind for kind in range(FOCUS_KINDS)]))
-                    if agent.focus_turn == self.turn - 1 and agent.focus >= 0 and FOCUS + agent.focus in odds:  # see FOCUS_BOREDOM
-                        tired = FOCUS_BOREDOM * FOCUS_TIRE_STEP * (1.5 - agent.feeling("patience")) * agent.focus_held
-                        odds[FOCUS + agent.focus] *= math.exp(-min(50.0, tired / _brain_module.TEMPERATURE))
+                    focus_values = list(calls_valued)
+                    if agent.focus_turn == self.turn - 1 and agent.focus >= 0:  # tired of its focus, without limit (see FOCUS_BOREDOM)
+                        focus_values[FOCUS + agent.focus] -= FOCUS_BOREDOM * FOCUS_TIRE_STEP * (1.5 - agent.feeling("patience")) * agent.focus_held
+                    odds = dict(choice_odds(focus_values, [FOCUS + kind for kind in range(FOCUS_KINDS)]))
                     roll, picked = whim(agent.identifier ^ 0x464F4355, self.turn) * sum(odds.values()), FOCUS + FOCUS_KINDS - 1
                     for output, chance in odds.items():
                         roll -= chance
