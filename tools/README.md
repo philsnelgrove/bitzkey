@@ -1422,7 +1422,7 @@ Default **0.05**; from 0 to 0.25, in steps of 0.01.
 
 #### 6.27.3 Focus boredom (`FOCUS_BOREDOM`)
 
-How much less likely an animal is to keep its focus where it was for each unit of its boredom, so a bored one looks elsewhere; 0 for none.
+How fast an animal tires of keeping its focus on one kind of thing, so the longer it holds it the more it wants to look elsewhere; 0 for none.
 
 Default **0.5**; from 0 to 1, in steps of 0.05.
 
@@ -1466,7 +1466,7 @@ Default **0.01**; from 0 to 1, in steps of 0.005.
 
 How much better than foreseen a turn must go, scaled by moodiness, for a surge; 0 for none.
 
-Default **1.5**; from 0 to 5, in steps of 0.1.
+Default **2.5**; from 0 to 5, in steps of 0.1.
 
 #### 6.27.11 Surge decay (`SURGE_DECAY`)
 

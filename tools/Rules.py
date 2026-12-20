@@ -508,7 +508,7 @@ _TABLE: dict[str, list[tuple]] = {
         ("OTHER_FORESIGHT", "Other-foresight", "how fast, as a share of its foresight learning, a brain learns to foresee the choice of the nearest it knows in its sight; 0 stops it", 0.0, 2.0, 0.05),
         ("FOCUS_DIM", "Focus", "how much dimmer an animal senses the kinds of thing about it it did not turn its focus to (danger, food, company, things), its focus chosen by its brain as its actions are; 0 sees all alike, and no focus is chosen", 0.0, 1.0, 0.05),
         ("FOCUS_FATIGUE", "Focus fatigue", "how much dimmer the kind of thing an animal keeps its focus on grows each turn it holds it past the first, until no clearer than the rest; turning its focus freshens it; 0 for none", 0.0, 0.25, 0.01),
-        ("FOCUS_BOREDOM", "Focus boredom", "how much less likely an animal is to keep its focus where it was for each unit of its boredom, so a bored one looks elsewhere; 0 for none", 0.0, 1.0, 0.05),
+        ("FOCUS_BOREDOM", "Focus boredom", "how fast an animal tires of keeping its focus on one kind of thing, so the longer it holds it the more it wants to look elsewhere; 0 for none", 0.0, 1.0, 0.05),
         ("GAZE_SENSE", "Gaze seen", "whether an animal sees the kind of thing the nearest animal in its sight is looking at, and whether it is looking at it; 0 for none", 0.0, 1.0, 1.0),
         ("GAZE_RANGE", "Gaze range", "how many steps away an animal can read another's gaze", 0, 12, 1),
         ("GAZE_WARNING", "Gaze warning", "how much likelier a blow is to miss when the one struck saw the striker looking at it the turn before; 0 for none", 0.0, 1.0, 0.05),

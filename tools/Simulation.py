@@ -28,6 +28,7 @@ from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FI
                          OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, WORD_KEPT_SENSE, IMAGINED_BITS,
                          OTHER_FOCUS, GAZE_SENSES, CACHE_WATCHED_SENSE, STARTLE_SENSE, SURGE_SENSE, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
 from tools.Brain import BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, BRAIN_MIN_WIDTH, INPUT_SIZE, MAX_DEPTH, MAX_WIDTH, WIDTH_STEP
+import tools.Brain as _brain_module  # its live TEMPERATURE (see FOCUS_BOREDOM)
 from tools.Genome import brain_genes, with_brain_genes
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
                           inherit_mind,
@@ -495,7 +496,8 @@ SURGE_LEARN = 1.0
 SURGE_BOLD = 0.5
 SURGE_PERSIST = 0.3
 OTHER_FOCUS_FORESIGHT = 1.0  # how fast, of its foresight learning, it learns the focus the one whose gaze it sees turns to
-FOCUS_BOREDOM = 0.5  # the focus held last turn is this much less likely again per unit of boredom; as the C++ version's
+FOCUS_BOREDOM = 0.5  # the focus held loses FOCUS_TIRE_STEP of value per turn held, per unit, by restlessness; as the C++ version's
+FOCUS_TIRE_STEP = 0.1
 FOCUS_FATIGUE = 0.05  # its focus sensed this much dimmer each turn held past the first, up to FOCUS_DIM; as the C++ version's
 CALL_COST = 0.0  # hunger for each sound of a call: two sounds cost twice as much as one (0.3 until 3.214)
 CALL_EFFORT = 0.05  # each call taught this much less for its effort, felt not paid; as the C++ version's
@@ -6117,7 +6119,8 @@ class Simulation:
                 if FOCUS_DIM > 0:
                     odds = dict(choice_odds(calls_valued, [FOCUS + kind for kind in range(FOCUS_KINDS)]))
                     if agent.focus_turn == self.turn - 1 and agent.focus >= 0 and FOCUS + agent.focus in odds:  # see FOCUS_BOREDOM
-                        odds[FOCUS + agent.focus] *= 1 - max(0.0, min(1.0, FOCUS_BOREDOM * agent.boredom))
+                        tired = FOCUS_BOREDOM * FOCUS_TIRE_STEP * (1.5 - agent.feeling("patience")) * agent.focus_held
+                        odds[FOCUS + agent.focus] *= math.exp(-min(50.0, tired / _brain_module.TEMPERATURE))
                     roll, picked = whim(agent.identifier ^ 0x464F4355, self.turn) * sum(odds.values()), FOCUS + FOCUS_KINDS - 1
                     for output, chance in odds.items():
                         roll -= chance
