@@ -479,6 +479,7 @@ GAZE_WARNING = 0.3  # a blow from one seen looking at the struck the turn before
 # Self-awareness pressures (see the C++ version's): hidden stores, the schema as a forecast, reflections, startles.
 CACHE_SPOIL = 0.25
 SCHEMA_FORECAST = 1.0
+SCHEMA_LESION = 0.0  # for a test on a copy: 0 its schema sensed, 1 none, 2 scrambled kind to kind; as the C++ version's
 REFLECTION = 0.5
 STARTLE_RATE = 0.05
 # Initiative (see the C++ version's): pleasures got used to per action, joy in errors falling, the surge.
@@ -6788,9 +6789,10 @@ class Simulation:
                 senses[GEAR_SENSES + 2] = self._value_of(claim_from, WEAPON_POSSESSION) / 2
                 senses[GEAR_SENSES + 3] = self._value_of(claim_from, ARMOUR_POSSESSION)
                 senses[GEAR_SENSES + 4] = claim_from.hide / 3
-        if agent.schema_turn == self.turn - 1:
+        lesion = round(SCHEMA_LESION)  # see SCHEMA_LESION
+        if agent.schema_turn == self.turn - 1 and lesion != 1:
             for kind in range(FOCUS_KINDS):
-                senses[AGENCY_SENSE + 3 + kind] = agent.schema[kind]
+                senses[AGENCY_SENSE + 3 + kind] = agent.schema[(kind + 1) % FOCUS_KINDS if lesion == 2 else kind]
         if FOCUS_DIM > 0 and agent.focus_turn >= 0 and agent.focus >= 0:  # its own focus and how long held, across sleep
             senses[OWN_FOCUS_SENSE + agent.focus] = 1.0
             senses[OWN_FOCUS_SENSE + FOCUS_KINDS] = agent.focus_held / (agent.focus_held + FOCUS_HELD_SCALE)

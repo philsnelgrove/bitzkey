@@ -208,6 +208,18 @@ class SimulationTests(unittest.TestCase):
                 self.assertNotEqual(grazer.focus, 0)
                 self.assertEqual(grazer.focus_tired, [tired + 1 if kind == grazer.focus else tired * 0.75 for kind, tired in enumerate(before)])
 
+    def test_a_schema_lesion_takes_its_schema_from_its_senses_or_scrambles_it_kind_to_kind(self):
+        from tools.Brain import AGENCY_SENSE
+        agent = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
+        self.simulation._index_cells()
+        agent.schema, agent.schema_turn = [0.1, 0.7, 0.2, 0.4], self.simulation.turn - 1
+        sensed = lambda: list(self.simulation._sense(agent)[0][AGENCY_SENSE + 3:AGENCY_SENSE + 7])
+        self.assertEqual(sensed(), [0.1, 0.7, 0.2, 0.4])
+        with patch("tools.Simulation.SCHEMA_LESION", 1.0):
+            self.assertEqual(sensed(), [0.0, 0.0, 0.0, 0.0])
+        with patch("tools.Simulation.SCHEMA_LESION", 2.0):
+            self.assertEqual(sensed(), [0.7, 0.2, 0.4, 0.1])  # as the C++ version's
+
     def test_it_senses_its_own_focus_and_how_long_it_has_held_it_across_sleep(self):
         from tools.Brain import OWN_FOCUS_SENSE, FOCUS_KINDS
         agent = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
