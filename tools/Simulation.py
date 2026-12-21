@@ -6117,7 +6117,7 @@ class Simulation:
                     agent.other_focus_turn = self.turn
                 if FOCUS_DIM > 0:
                     focus_values = list(calls_valued)
-                    if agent.focus_turn == self.turn - 1 and agent.focus >= 0:  # tired of its focus, without limit (see FOCUS_BOREDOM)
+                    if agent.focus_turn >= 0 and agent.focus >= 0:  # tired of its focus, without limit (see FOCUS_BOREDOM)
                         focus_values[FOCUS + agent.focus] -= FOCUS_BOREDOM * FOCUS_TIRE_STEP * (1.5 - agent.feeling("patience")) * agent.focus_held
                     odds = dict(choice_odds(focus_values, [FOCUS + kind for kind in range(FOCUS_KINDS)]))
                     roll, picked = whim(agent.identifier ^ 0x464F4355, self.turn) * sum(odds.values()), FOCUS + FOCUS_KINDS - 1
@@ -6126,7 +6126,7 @@ class Simulation:
                         picked = output
                         if roll < 0:
                             break
-                    agent.focus_held = agent.focus_held + 1 if agent.focus_turn == self.turn - 1 and picked - FOCUS == agent.focus else 1
+                    agent.focus_held = agent.focus_held + 1 if agent.focus_turn >= 0 and picked - FOCUS == agent.focus else 1
                     agent.prior_focus, agent.focus, agent.focus_turn = agent.focus, picked - FOCUS, self.turn
                     agent.forecast, agent.forecast_turn = agent.schema, agent.schema_turn  # see SCHEMA_FORECAST
                     agent.schema = [max(0.0, min(1.0, calls_valued[SCHEMA + kind])) for kind in range(FOCUS_KINDS)]
