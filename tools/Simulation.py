@@ -26,7 +26,7 @@ from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FI
                          MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense,
                          VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM,
                          OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, WORD_KEPT_SENSE, IMAGINED_BITS,
-                         OTHER_FOCUS, GAZE_SENSES, CACHE_WATCHED_SENSE, STARTLE_SENSE, SURGE_SENSE, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
+                         OTHER_FOCUS, GAZE_SENSES, CACHE_WATCHED_SENSE, STARTLE_SENSE, SURGE_SENSE, OWN_FOCUS_SENSE, FOCUS_HELD_SCALE, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
 from tools.Brain import BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, BRAIN_MIN_WIDTH, INPUT_SIZE, MAX_DEPTH, MAX_WIDTH, WIDTH_STEP
 from tools.Genome import brain_genes, with_brain_genes
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
@@ -6786,6 +6786,9 @@ class Simulation:
         if agent.schema_turn == self.turn - 1:
             for kind in range(FOCUS_KINDS):
                 senses[AGENCY_SENSE + 3 + kind] = agent.schema[kind]
+        if FOCUS_DIM > 0 and agent.focus_turn >= 0 and agent.focus >= 0:  # its own focus and how long held, across sleep
+            senses[OWN_FOCUS_SENSE + agent.focus] = 1.0
+            senses[OWN_FOCUS_SENSE + FOCUS_KINDS] = agent.focus_held / (agent.focus_held + FOCUS_HELD_SCALE)
         if FOCUS_DIM > 0 and agent.focus_turn == self.turn - 1 and agent.focus >= 0:
             for thing, sense in enumerate(OUTSIDE_SENSES):
                 if FOCUS_OF[thing] != agent.focus:

@@ -195,6 +195,19 @@ class SimulationTests(unittest.TestCase):
         self.assertLess(agent.mind["fear"], 7.0)
         self.assertGreater(agent.mind["fear"], 2.0)
 
+    def test_it_senses_its_own_focus_and_how_long_it_has_held_it_across_sleep(self):
+        from tools.Brain import OWN_FOCUS_SENSE, FOCUS_KINDS
+        agent = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
+        self.simulation._index_cells()
+        self.assertEqual(self.simulation._sense(agent)[0][OWN_FOCUS_SENSE + 1], 0.0)  # no focus yet: none sensed
+        agent.focus, agent.focus_held, agent.focus_turn = 1, 20, 0  # chosen at the first turn, any time before: held across sleep
+        senses = self.simulation._sense(agent)[0]
+        self.assertEqual(senses[OWN_FOCUS_SENSE + 1], 1.0)  # its focus itself, bare
+        self.assertEqual(senses[OWN_FOCUS_SENSE], 0.0)
+        self.assertEqual(senses[OWN_FOCUS_SENSE + FOCUS_KINDS], 0.5)  # 20 / (20 + 20), as the C++ version's
+        with patch("tools.Simulation.FOCUS_DIM", 0.0):  # no focus: none sensed
+            self.assertEqual(self.simulation._sense(agent)[0][OWN_FOCUS_SENSE + 1], 0.0)
+
     @patch("tools.Simulation.PLANTS_PER_GRAZER", 0.0)  # no plants about: breeding left to the rest
     def test_breeding_needs_a_ready_mate_and_room(self):
         lay_plenty_of_grass(self.simulation)
@@ -535,11 +548,13 @@ class SimulationTests(unittest.TestCase):
             grazer.last_wellbeing = self.simulation._wellbeing(grazer)
             held, boredom = list(grazer.held), grazer.boredom  # what it held and felt as it sensed, before its choice changed them
             unsure, surprised = grazer.unsure, grazer.surprised_u  # and its self-model's senses, which its choice moves too
+            focus = grazer.focus, grazer.focus_turn, grazer.focus_held  # and its own focus, sensed since 3.296
             self.simulation._think(grazer)  # just as comfortable: no success or failure in that
         (agent, target, outcome, _), = learn.call_args.args[1]  # the batch's one lesson: (agent, target, outcome, call target)
         self.assertIs(agent, grazer)
         grazer.held, grazer.boredom = held, boredom
         grazer.unsure, grazer.surprised_u = unsure, surprised
+        grazer.focus, grazer.focus_turn, grazer.focus_held = focus
         values = grazer.brain.values(self.simulation._sense(grazer)[0])
         best = max(values[option] for option in self.simulation._sense(grazer)[1])
         self.assertAlmostEqual(target, Simulation._discount(grazer) * best)
@@ -1633,9 +1648,10 @@ class NewTraitTests(unittest.TestCase):
     def test_a_word_given_and_broken_is_judged_by_one_who_held_it(self):
         import tools.Simulation as sim
         from tools.Brain import SENSES, WORD_KEPT_SENSE, WISH_BUILD, WISH_NEAR
-        self.assertEqual(SENSES[-12:], ("word_kept", "fights_won", "gaze_danger", "gaze_food", "gaze_company", "gaze_things", "gazed_at",
-                                        "cache_watched", "startle", "startle_east", "startle_south", "surge"))
-        self.assertEqual(WORD_KEPT_SENSE, len(SENSES) - 12)  # then gaze's five, cache_watched, the startle's three and the surge
+        self.assertEqual(SENSES[-17:], ("word_kept", "fights_won", "gaze_danger", "gaze_food", "gaze_company", "gaze_things", "gazed_at",
+                                        "cache_watched", "startle", "startle_east", "startle_south", "surge",
+                                        "own_focus_danger", "own_focus_food", "own_focus_company", "own_focus_things", "focus_held"))
+        self.assertEqual(WORD_KEPT_SENSE, len(SENSES) - 17)  # then gaze's five, cache_watched, the startle's three, the surge and its own focus's five
         self.assertTrue(sim.own_to_do(WISH_BUILD))
         self.assertFalse(sim.own_to_do(WISH_NEAR))  # asking another to come is no word of its own
         speaker = self.simulation._add_agent(encode_dna("grazer"), 5, 5)

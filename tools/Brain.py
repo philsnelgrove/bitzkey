@@ -311,6 +311,9 @@ SENSES = (
     "cache_watched", "startle", "startle_east", "startle_south",
     # The surge after a turn far better than foreseen, fading (see SURGE_THRESHOLD). As the C++ version's.
     "surge",
+    # Its own focus as it holds it, 1 for the kind, held across turns its brain was idle; and how long it has held it,
+    # held / (held + FOCUS_HELD_SCALE), rising without limit as tiring does (see FOCUS_BOREDOM). As the C++ version's.
+    *(f"own_focus_{kind}" for kind in ("danger", "food", "company", "things")), "focus_held",
 )
 INPUT_SIZE = len(SENSES)
 HEARD_WISH_SENSE = SENSES.index("heard_wish_near")
@@ -319,6 +322,8 @@ GAZE_SENSES = SENSES.index("gaze_danger")  # then the other three kinds, then "g
 CACHE_WATCHED_SENSE = SENSES.index("cache_watched")
 STARTLE_SENSE = SENSES.index("startle")  # then "startle_east", "startle_south"
 SURGE_SENSE = SENSES.index("surge")
+OWN_FOCUS_SENSE = SENSES.index("own_focus_danger")  # then the other three kinds, then "focus_held" (see FOCUS_DIM)
+FOCUS_HELD_SCALE = 20.0
 GEAR_SENSES = SENSES.index("my_weapon")  # then "my_armour", "their_weapon", "their_armour", "their_hide" (see GEAR_SENSE)
 AGENCY_SENSE = SENSES.index("agency")  # then "surprised", "unsure" and the schema's four (see SELF_FORESIGHT)
 MEMORY_SENSE = SENSES.index("memory_1")  # the first sense of what the memory held
