@@ -26,7 +26,7 @@ from tools.Brain import (read_senses, ACTIONS, ALERT_CALL, CALL_COUNT, CALLS, FI
                          MAX_UNITS, UNIT_KINDS, UNIT_STOP, UNIT_SOUND, UNIT_THING, UNIT_DEED, UNIT_NAME, UNIT_CONCEPT, UNIT_KIND_NAMES, unit_output, said_sense, heard_unit_sense,
                          VOLUME_OUTPUT, VOLUME_CHOICES, WHISPER, SPEAK, SHOUT, SCREAM,
                          OWN_CHOICE, UNSURE_OUTPUT, OTHER_CHOICE, FOCUS, SCHEMA, FOCUS_KINDS, FOCUS_OF, AGENCY_SENSE, GEAR_SENSES, WORD_KEPT_SENSE, IMAGINED_BITS,
-                         OTHER_FOCUS, GAZE_SENSES, CACHE_WATCHED_SENSE, STARTLE_SENSE, SURGE_SENSE, OWN_FOCUS_SENSE, FOCUS_HELD_SCALE, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
+                         OTHER_FOCUS, HOLD, HOLD_ON, HOLD_LET, GAZE_SENSES, CACHE_WATCHED_SENSE, STARTLE_SENSE, SURGE_SENSE, OWN_FOCUS_SENSE, FOCUS_HELD_SCALE, FOCUS_DANGER, FOCUS_FOOD, FOCUS_COMPANY)
 from tools.Brain import BRAIN_MAX_DEPTH, BRAIN_MAX_WIDTH, BRAIN_MIN_WIDTH, INPUT_SIZE, MAX_DEPTH, MAX_WIDTH, WIDTH_STEP
 from tools.Genome import brain_genes, with_brain_genes
 from tools.Genome import (GENOME, SPECIES, TEMPERAMENT, TRAIT_MAX, body_word, color_from_word, colour_difference, cross, decode_nocturnal, dot_difference,
@@ -480,6 +480,11 @@ GAZE_WARNING = 0.3  # a blow from one seen looking at the struck the turn before
 CACHE_SPOIL = 0.25
 SCHEMA_FORECAST = 1.0
 SCHEMA_LESION = 0.0  # for a test on a copy: 0 its schema sensed, 1 none, 2 scrambled kind to kind; as the C++ version's
+# Attention capture (see the C++ version's): unsensed pulls of each kind take its focus past a threshold unless it holds it.
+CAPTURE_RATE = 0.0
+CAPTURE_THRESHOLD = 1.0
+CAPTURE_NOISE = 0.2
+HOLD_COST = 0.25
 REFLECTION = 0.5
 STARTLE_RATE = 0.05
 # Initiative (see the C++ version's): pleasures got used to per action, joy in errors falling, the surge.
@@ -1961,6 +1966,11 @@ class Bitzkey:
     prior_focus: int = -1  # the focus it took before its last
     focus_held: int = 0  # the turns in a row it has held its focus, 1 just turned (see FOCUS_FATIGUE)
     focus_tired: list[float] = field(default_factory=lambda: [0.0] * 4)  # its tiredness of each kind of focus (see FOCUS_RECOVERY)
+    focus_pull: list[float] = field(default_factory=lambda: [0.0] * 4)  # its unsensed pull of each kind (see CAPTURE_RATE)
+    hold_choice: int = -1  # its last choice to hold its focus or not, when, and when a pull last took or was held off
+    hold_turn: int = -1
+    captured_turn: int = -1
+    resisted_turn: int = -1
     gazer: int = -1  # the one whose gaze it last saw, when, the kind it looked to, and whether at it (see GAZE_SENSE)
     gazer_turn: int = -1
     gazer_focus: int = -1
@@ -6130,6 +6140,39 @@ class Simulation:
                         picked = output
                         if roll < 0:
                             break
+                    agent.hold_choice = -1
+                    if CAPTURE_RATE > 0:  # the unsensed pulls build; the strongest past the threshold takes its focus unless held (see CAPTURE_RATE)
+                        held = agent.focus_turn >= 0 and agent.focus >= 0
+                        hold_odds = dict(choice_odds(calls_valued, [HOLD + HOLD_ON, HOLD + HOLD_LET]))
+                        hold_roll, hold = whim(agent.identifier ^ 0x484F4C44, self.turn) * sum(hold_odds.values()), HOLD + HOLD_LET
+                        for output, chance in hold_odds.items():
+                            hold_roll -= chance
+                            hold = output
+                            if hold_roll < 0:
+                                break
+                        agent.hold_choice, agent.hold_turn = hold - HOLD, self.turn
+                        if agent.hold_choice == HOLD_ON:
+                            agent.hunger += HOLD_COST * agent.burn
+                        pull_rate = min(max(CAPTURE_RATE * (1.5 - agent.feeling("patience")), 0.0), 1.0)
+                        near = [0.0] * FOCUS_KINDS
+                        for thing, sense in enumerate(OUTSIDE_SENSES):
+                            near[FOCUS_OF[thing]] = max(near[FOCUS_OF[thing]], float(senses[sense]))
+                        strongest = -1
+                        for kind in range(FOCUS_KINDS):
+                            if held and kind == agent.focus:
+                                agent.focus_pull[kind] = 0.0
+                                continue
+                            noise = CAPTURE_NOISE * (2 * whim(agent.identifier ^ (0x50554C00 + kind), self.turn) - 1)
+                            agent.focus_pull[kind] += pull_rate * (2 * near[kind] + noise - agent.focus_pull[kind])
+                            if agent.focus_pull[kind] > CAPTURE_THRESHOLD and (strongest < 0 or agent.focus_pull[kind] > agent.focus_pull[strongest]):
+                                strongest = kind
+                        if strongest >= 0 and strongest != picked - FOCUS:
+                            if agent.hold_choice == HOLD_ON:
+                                agent.resisted_turn = self.turn
+                            else:
+                                picked = FOCUS + strongest
+                                agent.captured_turn = self.turn
+                                agent.focus_pull[strongest] = 0.0
                     agent.focus_held = agent.focus_held + 1 if agent.focus_turn >= 0 and picked - FOCUS == agent.focus else 1
                     recovery = min(max(FOCUS_RECOVERY, 0.0), 1.0)  # the kind turned to tires; the rest rest (see FOCUS_RECOVERY)
                     agent.focus_tired = [tired + 1 if kind == picked - FOCUS else tired * (1 - recovery) for kind, tired in enumerate(agent.focus_tired)]
@@ -7812,6 +7855,8 @@ class Simulation:
                 lesson(OTHER_CHOICE + bit, 1.0 if other.last_choice >> bit & 1 else -1.0, rate * OTHER_FORESIGHT)
         if FOCUS_DIM > 0 and agent.focus_turn == self.turn - 1 and agent.focus >= 0:
             lesson(FOCUS + agent.focus, target, base)
+            if agent.hold_turn == self.turn - 1 and agent.hold_choice >= 0:  # see CAPTURE_RATE
+                lesson(HOLD + agent.hold_choice, target, base)
             kind = self.turn % FOCUS_KINDS
             if SCHEMA_FORECAST <= 0:
                 lesson(SCHEMA + kind, 1.0 if kind == agent.focus else 0.0, rate * SELF_FORESIGHT)

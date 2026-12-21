@@ -381,6 +381,8 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
                      *(float(value) for value in agent.schema), agent.focus_held, *(float(value) for value in agent.focus_tired)]}
            if (agent.focus_turn >= 0 or agent.schema_turn >= 0 or agent.own_guess >= 0 or agent.other_target >= 0
                or agent.agency != 0 or agent.surprised_u != 0 or agent.unsure != 0) else {}),
+        **({"capture": [*(float(value) for value in agent.focus_pull), agent.hold_choice, agent.hold_turn, agent.captured_turn, agent.resisted_turn]}
+           if (agent.hold_turn >= 0 or agent.captured_turn >= 0 or agent.resisted_turn >= 0 or any(agent.focus_pull)) else {}),
         **({"self_expected": [None, [float(value) for value in agent.expected_plain]]}
            if agent.expected is not None and agent.expected_plain is not None else {}),
         # each [column, row, last, then for each season: seen, food, danger, comfort]
@@ -829,6 +831,10 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
         elif agent.focus >= 0:  # as it was counted before
             agent.focus_tired = [0.0] * 4
             agent.focus_tired[agent.focus] = float(agent.focus_held)
+    if "capture" in record:  # see CAPTURE_RATE
+        kept = record["capture"]
+        agent.focus_pull = [float(value) for value in kept[0:4]]
+        agent.hold_choice, agent.hold_turn, agent.captured_turn, agent.resisted_turn = int(kept[4]), int(kept[5]), int(kept[6]), int(kept[7])
     if "self_expected" in record:
         agent.expected_plain = [float(value) for value in record["self_expected"][1]]
     if "volume" in record:  # how loud its last call was, and the choice to be taught (see VOLUME)

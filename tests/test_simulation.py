@@ -208,6 +208,34 @@ class SimulationTests(unittest.TestCase):
                 self.assertNotEqual(grazer.focus, 0)
                 self.assertEqual(grazer.focus_tired, [tired + 1 if kind == grazer.focus else tired * 0.75 for kind, tired in enumerate(before)])
 
+    @patch("tools.Simulation.CAPTURE_RATE", 0.01)  # slow: the pull set stays the strongest
+    @patch("tools.Simulation.CAPTURE_THRESHOLD", 0.1)
+    @patch("tools.Simulation.CAPTURE_NOISE", 0.0)
+    def test_an_unsensed_pull_takes_its_focus_unless_it_holds_it_at_a_cost(self):
+        from tools.Brain import HOLD_ON, HOLD_LET
+        grazer = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
+        for at in range(4):
+            self.simulation._add_agent(encode_dna("grazer"), 6 + at, 5)  # company all about
+        self.simulation._index_cells()
+        taken = held = 0
+        with patch.object(Simulation, "_act"), patch.object(Simulation, "_learn_batch"):
+            for _ in range(20):
+                hunger = grazer.hunger
+                grazer.focus_pull = [0.0, 0.0, 5.0, 0.0]  # company pulls hard
+                grazer.focus, grazer.focus_turn = 0, self.simulation.turn - 1
+                self.simulation._think(grazer)
+                self.assertIn(grazer.hold_choice, (HOLD_ON, HOLD_LET))
+                if grazer.hold_choice == HOLD_LET and grazer.focus != 2:
+                    self.fail("a pull past the threshold, not held, takes its focus")
+                if grazer.hold_choice == HOLD_LET:
+                    taken += 1
+                    self.assertEqual(grazer.captured_turn, self.simulation.turn)
+                else:
+                    held += 1
+                    self.assertGreater(grazer.hunger, hunger)  # holding costs food
+                self.simulation.turn += 1
+        self.assertGreater(taken + held, 0)
+
     def test_a_schema_lesion_takes_its_schema_from_its_senses_or_scrambles_it_kind_to_kind(self):
         from tools.Brain import AGENCY_SENSE
         agent = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
@@ -1746,7 +1774,7 @@ class NewTraitTests(unittest.TestCase):
     def test_outside_foresight_learns_how_near_it_will_next_sense_a_hunter_prey_and_meat(self):
         from tools.Brain import OUTPUTS, OUTSIDE, OUTSIDE_SENSES, later_sound
         self.assertEqual(OUTPUTS[OUTSIDE:OUTSIDE + 3], ("foresee_threat", "foresee_prey", "foresee_carrion"))
-        self.assertEqual(len(OUTPUTS[OUTSIDE:]), 21 + 12 + 21 + 2 + 2 + 18 + 10 + 3 + 7 + 1 + 7 + 4 + 4 + 4)  # then the twelve wishes, pointing, attention, pointing at one, volume and the self-model
+        self.assertEqual(len(OUTPUTS[OUTSIDE:]), 21 + 12 + 21 + 2 + 2 + 18 + 10 + 3 + 7 + 1 + 7 + 4 + 4 + 4 + 2)  # then the twelve wishes, pointing, attention, pointing at one, volume and the self-model
         self.assertFalse(later_sound(OUTSIDE))
         self.assertTrue(later_sound(OUTSIDE - 1))
         grazer = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
@@ -1819,8 +1847,8 @@ class NewTraitTests(unittest.TestCase):
         self.assertEqual(OUTPUTS[OWN_CHOICE - 1 - 13], "sixth_call_5")  # then a second word's sounds
         self.assertEqual(OUTPUTS[OWN_CHOICE - 4], "unit_concept_word")  # then a message's units
         self.assertEqual(OUTPUTS[OWN_CHOICE - 3:OWN_CHOICE], ("volume_whisper", "volume_speak", "volume_shout"))  # then its volume (see VOLUME)
-        self.assertEqual(OUTPUTS[OWN_CHOICE:], (*(f"own_choice_{bit}" for bit in range(1, 8)), "foresee_surprise", *(f"other_choice_{bit}" for bit in range(1, 8)), "focus_danger", "focus_food", "focus_company", "focus_things", "schema_danger", "schema_food", "schema_company", "schema_things", "other_focus_danger", "other_focus_food", "other_focus_company", "other_focus_things"))  # then the self-model (see SELF_FORESIGHT)
-        self.assertEqual(len(OUTPUTS), POINT + len(OUTSIDE_SENSES) + 4 + 18 + 10 + 3 + 27)
+        self.assertEqual(OUTPUTS[OWN_CHOICE:], (*(f"own_choice_{bit}" for bit in range(1, 8)), "foresee_surprise", *(f"other_choice_{bit}" for bit in range(1, 8)), "focus_danger", "focus_food", "focus_company", "focus_things", "schema_danger", "schema_food", "schema_company", "schema_things", "other_focus_danger", "other_focus_food", "other_focus_company", "other_focus_things", "hold_focus", "let_focus_go"))  # then the self-model (see SELF_FORESIGHT)
+        self.assertEqual(len(OUTPUTS), POINT + len(OUTSIDE_SENSES) + 4 + 18 + 10 + 3 + 27 + 2)
         self.assertEqual(SENSES[SENSES.index("pointed"):SENSES.index("pointed") + 6], ("pointed", "pointed_closeness", "attending", "sees_pointing", "watched", "addressed"))
         dull = self.simulation._add_agent(encode_dna("grazer", sociability=1, intellect=1), 1, 1)
         keen = self.simulation._add_agent(encode_dna("grazer", sociability=7, intellect=7), 8, 8)

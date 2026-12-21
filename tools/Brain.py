@@ -122,6 +122,9 @@ OTHER_CHOICE = UNSURE_OUTPUT + 1
 FOCUS = OTHER_CHOICE + 7
 SCHEMA = FOCUS + FOCUS_KINDS
 OTHER_FOCUS = SCHEMA + FOCUS_KINDS  # another's focus foreseen (see OTHER_FOCUS_FORESIGHT); as the C++ version's
+HOLD = OTHER_FOCUS + FOCUS_KINDS  # whether to hold its focus against capture (see CAPTURE_RATE); as the C++ version's
+HOLD_ON, HOLD_LET = 0, 1
+HOLD_OPTIONS = 2
 # Which kind of thing each outside thing is, for its focus (see FOCUS_DIM): threat and foe danger; prey, carrion, kill,
 # grass, plant and the food piles food; mate, herd, parent, known, elder and standout company; the rest things. As the
 # C++ version's FOCUS_OF.
@@ -149,7 +152,7 @@ OUTPUTS = (ACTIONS + CALLS + tuple(f"memory_gate_{neuron}" for neuron in range(1
            + OUTSIDE_FORESEEN + WISHES + POINTS + ATTENDS + ("point_one", "point_self") + SECOND_WORD_OUTPUTS + UNIT_OUTPUTS
            + VOLUME_OUTPUTS + OWN_CHOICE_OUTPUTS + ("foresee_surprise",) + OTHER_CHOICE_OUTPUTS
            + tuple(f"focus_{kind}" for kind in FOCUS_NAMES) + tuple(f"schema_{kind}" for kind in FOCUS_NAMES)
-           + tuple(f"other_focus_{kind}" for kind in FOCUS_NAMES))
+           + tuple(f"other_focus_{kind}" for kind in FOCUS_NAMES) + ("hold_focus", "let_focus_go"))
 
 
 def sound_output(place: int, sound: int) -> int:
