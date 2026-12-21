@@ -378,7 +378,7 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
         # its focus and schema; and what it foresaw with nothing pictured (the C++ version keeps another option's first).
         **({"self": [float(agent.agency), float(agent.surprised_u), float(agent.unsure), agent.own_guess, agent.other_target,
                      agent.other_guess, agent.focus, agent.focus_turn, agent.prior_focus, agent.schema_turn,
-                     *(float(value) for value in agent.schema), agent.focus_held]}
+                     *(float(value) for value in agent.schema), agent.focus_held, *(float(value) for value in agent.focus_tired)]}
            if (agent.focus_turn >= 0 or agent.schema_turn >= 0 or agent.own_guess >= 0 or agent.other_target >= 0
                or agent.agency != 0 or agent.surprised_u != 0 or agent.unsure != 0) else {}),
         **({"self_expected": [None, [float(value) for value in agent.expected_plain]]}
@@ -821,6 +821,11 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
         agent.focus, agent.focus_turn, agent.prior_focus, agent.schema_turn = int(kept[6]), int(kept[7]), int(kept[8]), int(kept[9])
         agent.schema = [float(value) for value in kept[10:14]]
         agent.focus_held = int(kept[14]) if len(kept) > 14 else 1 if agent.focus_turn >= 0 else 0  # kept since FOCUS_FATIGUE
+        if len(kept) > 18:  # kept since FOCUS_RECOVERY
+            agent.focus_tired = [float(value) for value in kept[15:19]]
+        elif agent.focus >= 0:  # as it was counted before
+            agent.focus_tired = [0.0] * 4
+            agent.focus_tired[agent.focus] = float(agent.focus_held)
     if "self_expected" in record:
         agent.expected_plain = [float(value) for value in record["self_expected"][1]]
     if "volume" in record:  # how loud its last call was, and the choice to be taught (see VOLUME)

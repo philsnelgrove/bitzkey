@@ -495,8 +495,9 @@ SURGE_LEARN = 1.0
 SURGE_BOLD = 0.5
 SURGE_PERSIST = 0.3
 OTHER_FOCUS_FORESIGHT = 1.0  # how fast, of its foresight learning, it learns the focus the one whose gaze it sees turns to
-FOCUS_BOREDOM = 0.5  # the focus held loses FOCUS_TIRE_STEP of value per turn held, per unit, by restlessness; as the C++ version's
+FOCUS_BOREDOM = 0.5  # each kind loses FOCUS_TIRE_STEP of value per unit of its tiredness, per unit, by restlessness; as the C++ version's
 FOCUS_TIRE_STEP = 0.1
+FOCUS_RECOVERY = 0.02  # the kind turned to gains 1 of tiredness, each other kind loses this share of its own; as the C++ version's
 FOCUS_FATIGUE = 0.05  # its focus sensed this much dimmer each turn held past the first, up to FOCUS_DIM; as the C++ version's
 CALL_COST = 0.0  # hunger for each sound of a call: two sounds cost twice as much as one (0.3 until 3.214)
 CALL_EFFORT = 0.05  # each call taught this much less for its effort, felt not paid; as the C++ version's
@@ -1958,6 +1959,7 @@ class Bitzkey:
     surprised_turn: int = -1  # the turn its surprise was last judged
     prior_focus: int = -1  # the focus it took before its last
     focus_held: int = 0  # the turns in a row it has held its focus, 1 just turned (see FOCUS_FATIGUE)
+    focus_tired: list[float] = field(default_factory=lambda: [0.0] * 4)  # its tiredness of each kind of focus (see FOCUS_RECOVERY)
     gazer: int = -1  # the one whose gaze it last saw, when, the kind it looked to, and whether at it (see GAZE_SENSE)
     gazer_turn: int = -1
     gazer_focus: int = -1
@@ -6117,8 +6119,9 @@ class Simulation:
                     agent.other_focus_turn = self.turn
                 if FOCUS_DIM > 0:
                     focus_values = list(calls_valued)
-                    if agent.focus_turn >= 0 and agent.focus >= 0:  # tired of its focus, without limit (see FOCUS_BOREDOM)
-                        focus_values[FOCUS + agent.focus] -= FOCUS_BOREDOM * FOCUS_TIRE_STEP * (1.5 - agent.feeling("patience")) * agent.focus_held
+                    tire = FOCUS_BOREDOM * FOCUS_TIRE_STEP * (1.5 - agent.feeling("patience"))  # tired of each kind, without limit (see FOCUS_BOREDOM)
+                    for kind in range(FOCUS_KINDS):
+                        focus_values[FOCUS + kind] = calls_valued[FOCUS + kind] - tire * agent.focus_tired[kind]
                     odds = dict(choice_odds(focus_values, [FOCUS + kind for kind in range(FOCUS_KINDS)]))
                     roll, picked = whim(agent.identifier ^ 0x464F4355, self.turn) * sum(odds.values()), FOCUS + FOCUS_KINDS - 1
                     for output, chance in odds.items():
@@ -6127,6 +6130,8 @@ class Simulation:
                         if roll < 0:
                             break
                     agent.focus_held = agent.focus_held + 1 if agent.focus_turn >= 0 and picked - FOCUS == agent.focus else 1
+                    recovery = min(max(FOCUS_RECOVERY, 0.0), 1.0)  # the kind turned to tires; the rest rest (see FOCUS_RECOVERY)
+                    agent.focus_tired = [tired + 1 if kind == picked - FOCUS else tired * (1 - recovery) for kind, tired in enumerate(agent.focus_tired)]
                     agent.prior_focus, agent.focus, agent.focus_turn = agent.focus, picked - FOCUS, self.turn
                     agent.forecast, agent.forecast_turn = agent.schema, agent.schema_turn  # see SCHEMA_FORECAST
                     agent.schema = [max(0.0, min(1.0, calls_valued[SCHEMA + kind])) for kind in range(FOCUS_KINDS)]

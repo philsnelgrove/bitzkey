@@ -195,6 +195,19 @@ class SimulationTests(unittest.TestCase):
         self.assertLess(agent.mind["fear"], 7.0)
         self.assertGreater(agent.mind["fear"], 2.0)
 
+    @patch("tools.Simulation.FOCUS_RECOVERY", 0.25)
+    @patch("tools.Simulation.FOCUS_BOREDOM", 1.0)
+    def test_the_kind_of_focus_turned_to_tires_by_one_the_rest_rest_and_one_long_tired_is_not_turned_to(self):
+        grazer = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
+        self.simulation._index_cells()
+        with patch.object(Simulation, "_act"), patch.object(Simulation, "_learn_batch"):
+            for _ in range(5):
+                before = [1000.0, 4.0, 8.0, 0.0]  # danger so tiring it is never chosen
+                grazer.focus_tired = list(before)
+                self.simulation._think(grazer)
+                self.assertNotEqual(grazer.focus, 0)
+                self.assertEqual(grazer.focus_tired, [tired + 1 if kind == grazer.focus else tired * 0.75 for kind, tired in enumerate(before)])
+
     def test_it_senses_its_own_focus_and_how_long_it_has_held_it_across_sleep(self):
         from tools.Brain import OWN_FOCUS_SENSE, FOCUS_KINDS
         agent = self.simulation._add_agent(encode_dna("grazer"), 5, 5)
