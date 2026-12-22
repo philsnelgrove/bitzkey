@@ -1,3 +1,4 @@
+import os; os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # one maths thread before numpy loads: brain sums alike to the last bit, whatever else runs
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +33,16 @@ class WorldFileTests(unittest.TestCase):
             world.advance()
             loaded.advance()
         self.assertEqual(world_bytes(loaded), world_bytes(world))
+
+    def test_whose_the_wish_word_it_last_heard_was_is_saved(self):
+        world = Simulation(30, 30, population=40, seed=5)
+        world.advance()
+        living = [agent for agent in world.agents if agent.alive]
+        living[0].wish_heard_group, living[1].wish_heard_group = 1, 2  # another dialect, another species (see DIALECT_LEARN)
+        loaded = world_from_bytes(world_bytes(world))
+        after = {agent.identifier: agent for agent in loaded.agents}
+        self.assertEqual(after[living[0].identifier].wish_heard_group, 1)
+        self.assertEqual(after[living[1].identifier].wish_heard_group, 2)
 
     def test_a_world_that_has_forgotten_its_oldest_genomes_saves_and_loads_them_from_where_they_start(self):
         # Short lives, eight turns a year: breeding free of rest and of heat, which would last years of them.

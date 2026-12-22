@@ -325,7 +325,7 @@ def _agent_record(agent: Bitzkey, numbers: _Numbers) -> dict:
         "wish_words": [int(v) for v in agent.wish_word], "wish_sure": [float(v) for v in agent.wish_sure],  # see WISH_WORDS
         "trust": [[int(v) for v in agent.trust_who], [float(v) for v in agent.trust], [int(v) for v in agent.trust_seen]],  # see TRUST_WEIGHT
         "wish_heard": [agent.wish_heard_from, agent.wish_heard_turn, agent.wish_heard_wish, agent.wish_heard_word, agent.wish_met_turn,
-                       int(agent.wish_recognised)],
+                       int(agent.wish_recognised), agent.wish_heard_group],  # and whose (see DIALECT_LEARN)
         "wish_pair": [agent.wish_said_turn, agent.pair_turn, agent.pair_call, agent.pair_sounds[0], agent.pair_sounds[1], agent.pair_thing,
                       agent.pair_heard_turn, agent.pair_heard_call, agent.pair_heard_sounds[0], agent.pair_heard_sounds[1],
                       agent.pair_heard_thing, int(agent.pair_known)],  # see WISH_THING
@@ -607,6 +607,8 @@ def _agent_from(record: Mapping, numbers: _Reader, before_terrain: bool = False)
         (agent.wish_heard_from, agent.wish_heard_turn, agent.wish_heard_wish, agent.wish_heard_word,
          agent.wish_met_turn) = (int(v) for v in heard[:5])
         agent.wish_recognised = bool(heard[5])
+        if len(heard) >= 7:  # whose it was, kept since 1.229.1 (see DIALECT_LEARN)
+            agent.wish_heard_group = int(heard[6])
     pair = record.get("wish_pair")  # see WISH_THING
     if pair is not None and len(pair) >= 12:
         agent.wish_said_turn, agent.pair_turn, agent.pair_call = int(pair[0]), int(pair[1]), int(pair[2])

@@ -1,4 +1,5 @@
 """The level of detail: zoomed out, only the largest Bitzkeys are drawn, every size from 85% of the way in."""
+import os; os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # one maths thread before numpy loads: brain sums alike to the last bit, whatever else runs
 
 import os
 import unittest

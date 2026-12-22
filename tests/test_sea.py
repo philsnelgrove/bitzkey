@@ -1,4 +1,5 @@
 """The sea, the terrain gene that says who may go into it, stamina, and the biomes' starting groups, as in the C++ version."""
+import os; os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # one maths thread before numpy loads: brain sums alike to the last bit, whatever else runs
 
 import random
 import unittest

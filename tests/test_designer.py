@@ -1,3 +1,4 @@
+import os; os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # one maths thread before numpy loads: brain sums alike to the last bit, whatever else runs
 import random
 import unittest
 

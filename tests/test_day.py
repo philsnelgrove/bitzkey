@@ -1,5 +1,6 @@
 """Days and nights: night over half the map, moving round it once a day, and animals resting through their own, as in
 the C++ version."""
+import os; os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # one maths thread before numpy loads: brain sums alike to the last bit, whatever else runs
 
 import unittest
 from unittest.mock import patch
