@@ -631,6 +631,49 @@ TOLD_MEMORY = 10
 WINDFALL_DAYS = 90.0
 WINDFALL_FRUIT = 40
 WINDFALL_MEAT = 10
+# Disasters (the user's design, 2026-12-25), droughts and crevasses lasting a year, tremors a day. Each comes about once
+# in its *_YEARS years by a draw of its own, apart from the world's (0: never by chance), or when asked for, where what
+# is not given is drawn the same way. A drought: no grass grows and no seed sprouts, and a share of the plants (10% to
+# 90%, fixed at its start) wither, each at its own turn of the year. A crevasse: the land splits along a wandering
+# north-south line, 25% to 100% of the map's height (the sea stays sea); all on it are lost; none can cross it but
+# flyers; it fills with water over a year and is then a river, crossed slowly (a step into it takes RIVER_SLOW steps of
+# its pace), its banks watered land as the sea's are (WATERED_REACH). A tremor, a day long: every crevasse and river
+# closes at once, and all in them are lost; and a share of the plants (10% to 90%, fixed at its start) are uprooted,
+# each at its own turn of the day, falling as wood and fruit. As the C++ version's.
+DROUGHT_YEARS = 20.0
+CREVASSE_YEARS = 20.0
+TREMOR_YEARS = 20.0
+RIVER_SLOW = 2
+_MASK = 0xFFFFFFFFFFFFFFFF
+
+
+class _DisasterStream:
+    """splitmix64, as the windfalls draw."""
+
+    def __init__(self, state: int) -> None:
+        self.state = state & _MASK
+
+    def next(self) -> int:
+        self.state = (self.state + 0x9E3779B97F4A7C15) & _MASK
+        z = self.state
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & _MASK
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & _MASK
+        return z ^ (z >> 31)
+
+    def unit(self) -> float:
+        return (self.next() >> 11) / 9007199254740992.0
+
+    def below(self, n: int) -> int:
+        return 0 if n <= 0 else self.next() % n
+
+
+def _checked_share(share: float | None, draw: _DisasterStream, what: str) -> float:
+    drawn = 0.1 + 0.8 * draw.unit()
+    if share is None:
+        return drawn
+    if not 0.1 <= share <= 0.9:
+        raise ValueError(f"{what}: share must be 0.1 to 0.9")
+    return float(share)
 TOLD_PILES = {"meat_pile_closeness": "meat", "fruit_pile_closeness": "fruit", "stone_pile_closeness": "stone",
               "bone_pile_closeness": "bone", "wood_pile_closeness": "wood"}
 
@@ -2994,6 +3037,9 @@ def add_instincts(agent: Bitzkey, valued: list[float], options: list[int], hunge
 
 
 class Simulation:
+    rift: dict = {}  # until a world sets its own, for what __init__ reads before it gets there (see DROUGHT_YEARS)
+    _river_version = 0
+
     def __init__(self, width: int = GRID_SIZE, height: int = GRID_SIZE,
                  population: int = INITIAL_POPULATION, seed: int | None = None,
                  grass_density: float = GRASS_DENSITY, imported: Sequence[Imported] = (),
@@ -3091,6 +3137,14 @@ class Simulation:
         self.shelters: set[tuple[int, int]] = set()
         self.relief: dict[tuple[int, int], int] = {}  # each ridge (1) and thicket (2) square (see TERRAIN_RIDGES)
         self.relief_grown = False
+        # Disasters (see DROUGHT_YEARS): each crevasse or river square, the turn it opened; the turn a drought ends; its
+        # doomed plants and a tremor's trees to fall, (identifier, turn), latest first; each disaster begun.
+        self.rift: dict[tuple[int, int], int] = {}
+        self.drought_ends = -1
+        self.doomed: list[tuple[int, int]] = []
+        self.toppling: list[tuple[int, int]] = []
+        self.disasters: list[dict] = []
+        self._river_version = 0
         self.caches: dict = {}  # hidden stores by square: meat, fruit, maker, turn, watched, watchers (see CACHE_SPOIL)
         self.windfalls: list[list] = []  # those lying: x, y, kind, turn, eaters, told eaters
         self.windfall_tally = {"made": 0, "gone": 0, "found": 0, "eaters": 0, "told_eaters": 0, "told": 0, "told_of_windfalls": 0}
@@ -4784,11 +4838,165 @@ class Simulation:
         return bool(self.sea_map)
 
     def suits(self, terrain: str, cell: tuple[int, int]) -> bool:
-        """Whether a Bitzkey of this terrain may be in a square, sea or land."""
-        return fits(terrain, self.sea(*cell))
+        """Whether a Bitzkey of this terrain may be in a square, sea or land; an open crevasse lets in only flyers."""
+        return fits(terrain, self.sea(*cell)) and (terrain == "avian" or not (self.rift and self.crevasse_at(*cell)))
 
     def _can_enter(self, agent: Bitzkey, cell: tuple[int, int]) -> bool:
-        return fits(agent.terrain, self.sea(*cell))
+        return self.suits(agent.terrain, cell)
+
+    # Crevasses and rivers (see CREVASSE_YEARS).
+    def rift_opened(self, x: int, y: int) -> int:
+        return self.rift.get((x, y), -1) if self.rift else -1
+
+    def crevasse_at(self, x: int, y: int) -> bool:
+        opened = self.rift_opened(x, y)
+        return opened >= 0 and self.turn - opened < YEAR_LENGTH
+
+    def river_at(self, x: int, y: int) -> bool:
+        opened = self.rift_opened(x, y)
+        return opened >= 0 and self.turn - opened >= YEAR_LENGTH
+
+    def slowness(self, x: int, y: int) -> int:
+        """Steps of its pace a step into a square takes: a thicket's THICKET_SLOW, a river's RIVER_SLOW, else one."""
+        if self.rift and self.river_at(x, y):
+            return max(1, RIVER_SLOW)
+        return THICKET_SLOW if THICKET_SLOW > 1 and self.relief.get((x, y)) == 2 else 1
+
+    @property
+    def in_drought(self) -> bool:
+        return self.drought_ends > self.turn
+
+    def _disaster_draw(self, salt: int) -> int:
+        return (((self.turn * 0xD1B54A32D192ED03) & _MASK) ^ (self.width * 1000003 + self.height)
+                ^ (((salt + 0x51ED * len(self.disasters)) * 0x9E3779B97F4A7C15) & _MASK))
+
+    def _new_disaster(self, kind: str, chance: bool, share: float = 0.0) -> dict:
+        return {"kind": kind, "turn": self.turn, "chance": chance, "share": share, "x": -1, "y": -1, "length": 0, "squares": 0,
+                "lost": 0, "plants": 0, "closed": 0}
+
+    def _lose_in(self, cell: tuple[int, int], cause: str, disaster: dict) -> None:
+        """All alive on a square lost, and what lay there."""
+        for agent in list(self._cells.get(cell, ())):
+            if agent.alive:
+                self._die(agent, cause)
+                disaster["plants" if agent.species == "plant" else "lost"] += 1
+            agent.meat = 0.0
+            agent.portions = 0
+        self.grass.pop(cell, None)
+        for piles in (self.meat_piles, self.fruit_piles, self.stone_piles, self.bone_piles, self.wood_piles, self.cooked_meat_piles,
+                      self.cooked_fruit_piles, *self.gear_piles.values()):
+            piles.pop(cell, None)
+        for squares in (self.arable, self.fertilized, self.roads, self.shelters):
+            squares.discard(cell)
+        self.caches.pop(cell, None)
+
+    def _plants_drawn(self, share: float, draw: _DisasterStream, within: int) -> list[tuple[int, int]]:
+        plants = [agent for agent in self.living if agent.species == "plant"]
+        chosen = []
+        for index in range(min(round(len(plants) * share), len(plants))):  # a partial shuffle
+            other = index + draw.below(len(plants) - index)
+            plants[index], plants[other] = plants[other], plants[index]
+            chosen.append((plants[index].identifier, self.turn + 1 + draw.below(max(1, within))))
+        return chosen
+
+    def start_drought(self, share: float | None = None, chance: bool = False) -> dict:
+        draw = _DisasterStream(self._disaster_draw(1))
+        drought = self._new_disaster("drought", chance, _checked_share(share, draw, "drought"))
+        self.doomed += self._plants_drawn(drought["share"], draw, YEAR_LENGTH)
+        self.doomed.sort(key=lambda pair: (pair[1], pair[0]), reverse=True)
+        self.drought_ends = self.turn + YEAR_LENGTH
+        self.disasters.append(drought)
+        return drought
+
+    def open_crevasse(self, x: int | None = None, y: int | None = None, length: int | None = None, chance: bool = False) -> dict:
+        draw = _DisasterStream(self._disaster_draw(2))
+        if y is not None and not 0 <= y < self.height:
+            raise ValueError("crevasse: y must be on the map")
+        if length is not None and length < 1:
+            raise ValueError("crevasse: length must be at least 1")
+        rows = min(max(length if length is not None else round(self.height * (0.25 + 0.75 * draw.unit())), 1), self.height)
+        top = y if y is not None else draw.below(self.height - rows + 1)
+        rows = min(rows, self.height - top)
+        column = x % self.width if x is not None else -1
+        tries = 0
+        while column < 0 and tries < 400:  # a column with land in its rows, drawn
+            cx, cy = draw.below(self.width), top + draw.below(rows)
+            if not self.sea(cx, cy):
+                column = cx
+            tries += 1
+        if column < 0:
+            raise ValueError("crevasse: no land found to open in")
+        path = []
+        for row in range(top, top + rows):
+            roll = 2 if row == top else draw.below(5)
+            following = (column + (-1 if roll == 0 else 1 if roll == 1 else 0)) % self.width
+            if not self.sea(column, row):
+                path.append((column, row))
+            if following != column and not self.sea(following, row):
+                path.append((following, row))
+            column = following
+        if not path:
+            raise ValueError("crevasse: its line lies all in the sea")
+        crevasse = self._new_disaster("crevasse", chance)
+        crevasse.update(x=path[0][0], y=top, length=rows)
+        for cell in path:
+            if self.rift.get(cell) == self.turn:
+                continue
+            self.rift[cell] = self.turn
+            crevasse["squares"] += 1
+            self._lose_in(cell, "fell into a crevasse", crevasse)
+        self._river_version += 1
+        self.disasters.append(crevasse)
+        return crevasse
+
+    def tremor(self, share: float | None = None, chance: bool = False) -> dict:
+        draw = _DisasterStream(self._disaster_draw(3))
+        quake = self._new_disaster("tremor", chance, _checked_share(share, draw, "tremor"))
+        for cell in sorted(self.rift, key=lambda c: (c[1], c[0])):  # the land closes: all in it lost
+            self._lose_in(cell, "drowned as a river closed" if self.river_at(*cell) else "crushed as a crevasse closed", quake)
+            quake["closed"] += 1
+        self.rift.clear()
+        self._river_version += 1
+        self.toppling += self._plants_drawn(quake["share"], draw, DAY_LENGTH)
+        self.toppling.sort(key=lambda pair: (pair[1], pair[0]), reverse=True)
+        self.disasters.append(quake)
+        return quake
+
+    def _disasters_turn(self) -> None:
+        """Chance disasters, a drought's withering, a tremor's falling trees, crevasses turning to rivers."""
+        if YEAR_LENGTH > 0:
+            for kind, years in enumerate((DROUGHT_YEARS, CREVASSE_YEARS, TREMOR_YEARS)):
+                if years <= 0 or _DisasterStream(self._disaster_draw(100 + kind)).unit() >= 1.0 / (years * YEAR_LENGTH):
+                    continue
+                try:
+                    (self.start_drought if kind == 0 else self.open_crevasse if kind == 1 else self.tremor)(chance=True)
+                except ValueError:  # no land to split: none comes
+                    pass
+
+        def latest(kind: str) -> dict | None:
+            return next((d for d in reversed(self.disasters) if d["kind"] == kind), None)
+
+        while self.doomed and self.doomed[-1][1] <= self.turn:
+            plant = self.find_agent(self.doomed.pop()[0])
+            if plant is None or not plant.alive:
+                continue
+            self._die(plant, "withered in a drought")
+            if (drought := latest("drought")) is not None:
+                drought["plants"] += 1
+        while self.toppling and self.toppling[-1][1] <= self.turn:
+            plant = self.find_agent(self.toppling.pop()[0])
+            if plant is None or not plant.alive:
+                continue
+            fruit = self.fruit_left(plant)
+            plant.fruit = 0
+            self._die(plant, "uprooted by a tremor")  # a dead plant is wood
+            if fruit > 0:
+                self._add_to_pile(self.fruit_piles, (plant.x, plant.y), fruit)
+            self._any_piles = True
+            if (quake := latest("tremor")) is not None:
+                quake["plants"] += 1
+        if any(self.turn - opened == YEAR_LENGTH for opened in set(self.rift.values())):
+            self._river_version += 1  # a crevasse a year full is a river: the watered land is found again
 
     def deploy(self, bitzkeys: Sequence[Imported], x: int, y: int) -> list[Bitzkey]:
         """Put DEPLOY_GROUP of each of these Bitzkeys, each with its own copy of its saved brain and
@@ -4837,10 +5045,12 @@ class Simulation:
         """Hot land within WATERED_REACH steps of the sea, by steps across the squares (the map wraps east to west)."""
         self._watered: set[tuple[int, int]] = set()
         self._watered_rows = [0] * self.height
-        self._watered_for = (WATERED_REACH, len(self.sea_map))
-        if not self.sea_map or WATERED_REACH <= 0:
+        self._watered_for = (WATERED_REACH, len(self.sea_map), self._river_version)
+        rivers = [cell for cell in self.rift if self.river_at(*cell)]
+        if (not self.sea_map and not rivers) or WATERED_REACH <= 0:
             return
         steps = {(index % self.width, index // self.width): 0 for index, under in enumerate(self.sea_map) if under}
+        steps.update(dict.fromkeys(rivers, 0))  # a river waters its banks as the sea does
         frontier = list(steps)
         for x, y in frontier:  # grows as it goes
             if steps[(x, y)] >= WATERED_REACH:
@@ -4866,7 +5076,7 @@ class Simulation:
         """Each row's temperature this turn, and how well grass grows in it: fully where it is
         medium, less the further it has turned from medium, and not at all a step away; but always
         fully on hot land near water."""
-        if getattr(self, "_watered_for", None) != (WATERED_REACH, len(self.sea_map)):  # found again for a new reach, or a sea laid since
+        if getattr(self, "_watered_for", None) != (WATERED_REACH, len(self.sea_map), self._river_version):  # a new reach, a sea laid since, or rivers changed
             self._find_watered()
         self._climate = [temperature_at(y, self.height, self.turn) for y in range(self.height)]
         self._growth = [max(0.0, 1 - abs(temperature - MEDIUM)) for temperature in self._climate]
@@ -5204,10 +5414,13 @@ class Simulation:
             thinkers.append(agent)
         self._think_all(thinkers)
 
-        self._germinate()
+        self._disasters_turn()
+        if not self.in_drought:  # in a drought no seed sprouts and no grass grows (see DROUGHT_YEARS)
+            self._germinate()
         self._wither_grass()
         whole, fraction = divmod(self.grass_regrowth, 1)
-        self._sow(int(whole) + (1 if fraction and self.random.random() < fraction else 0))
+        if not self.in_drought:
+            self._sow(int(whole) + (1 if fraction and self.random.random() < fraction else 0))
         for agent in self.agents:
             if agent.died_turn is not None and self.turn - agent.died_turn >= FRESH_KILL_TURNS:
                 agent.meat = max(0.0, agent.meat - agent.rot)  # no longer fresh by next turn: it rots
@@ -5306,7 +5519,9 @@ class Simulation:
                     del self.grass[(x, y)]
 
     def _room_for_seedling(self, cell: tuple[int, int]) -> bool:
-        """Whether a seedling can take on a cell: it is free, and plants don't crowd it."""
+        """Whether a seedling can take on a cell: it is free, not in a crevasse or river, and plants don't crowd it."""
+        if self.rift and cell in self.rift:
+            return False
         if any(other.alive for other in self._cells.get(cell, ())):
             return False
         spot = Bitzkey(-1, 0, *cell)
@@ -5368,6 +5583,8 @@ class Simulation:
                     if left < 0:
                         break
             cell = (x, y)
+            if self.rift and cell in self.rift:
+                continue  # none grows in a crevasse or river
             self.grass[cell] = self.grass.get(cell, 0) + (CORPSE_FERTILITY if cell in fertile else 1)
 
     def _take_census(self) -> None:
@@ -9389,7 +9606,7 @@ class Simulation:
                 if not 0 <= y < self.height or not self._can_enter(agent, (x, y)) or self._room_in((x, y), agent) < agent.space:
                     break
                 moved = step
-                spent += THICKET_SLOW if THICKET_SLOW > 1 and self.relief.get((x, y)) == 2 else 1  # see THICKET_SLOW
+                spent += self.slowness(x, y)  # a thicket or a river takes longer (see THICKET_SLOW, RIVER_SLOW)
                 if spent >= cells:
                     break
             if moved:
@@ -11915,8 +12132,7 @@ class Simulation:
             if not moved:
                 break
             cells += 1
-            if THICKET_SLOW > 1 and self.relief.get((agent.x, agent.y)) == 2:
-                taken += THICKET_SLOW - 1  # see THICKET_SLOW
+            taken += self.slowness(agent.x, agent.y) - 1  # see THICKET_SLOW, RIVER_SLOW
         self._effort(agent, cells)
 
     def _move_away(self, agent: Bitzkey, threat: Bitzkey) -> None:
@@ -11929,8 +12145,7 @@ class Simulation:
             if not self._step(agent, (agent.x + dx) % self.width, self._within(agent.y + dy)):
                 break
             cells += 1
-            if THICKET_SLOW > 1 and self.relief.get((agent.x, agent.y)) == 2:
-                taken += THICKET_SLOW - 1  # see THICKET_SLOW
+            taken += self.slowness(agent.x, agent.y) - 1  # see THICKET_SLOW, RIVER_SLOW
         self._effort(agent, cells)
 
     @staticmethod

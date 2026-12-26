@@ -59,6 +59,10 @@ _TABLE: dict[str, list[tuple]] = {
         ("RIDGE_CAVES", "Caves", "percent of ridge squares holding a cave, a shelter in all ways", 0.0, 100.0, 1.0),
         ("RIDGE_CLIMB", "Ridge climb", "times a step's effort that a step onto a ridge costs", 1.0, 10.0, 0.5),
         ("THICKET_SLOW", "Thicket slowness", "steps of its pace that a step into a thicket takes", 1, 5, 1),
+        ("DROUGHT_YEARS", "Drought years", "years, on average, between droughts that come by chance: a year without grass or new plants, in which a share of the plants wither; 0: never by chance", 0.0, 1000.0, 1.0),
+        ("CREVASSE_YEARS", "Crevasse years", "years, on average, between crevasses that open by chance: a north-south split in the land that swallows all on it, can't be crossed and fills over a year into a river; 0: never by chance", 0.0, 1000.0, 1.0),
+        ("TREMOR_YEARS", "Tremor years", "years, on average, between tremors that come by chance: a day in which a share of the plants are uprooted, and every crevasse and river closes on all in it; 0: never by chance", 0.0, 1000.0, 1.0),
+        ("RIVER_SLOW", "River slowness", "steps of its pace that a step into a river takes", 1, 5, 1),
         ("CORPSE_TURNS", "Corpse turns", "turns a corpse lasts while its meat rots away", 1, 1500, 5),
         ("CORPSE_PLANT", "Corpse plant", "chance an animal's body that rots away entirely leaves the seed of a new plant", 0.0, 1.0, 0.05),
         ("CELL_SPACE", "Square space", "spaces in a square; a Bitzkey takes 1 + its size, and none is born, moves or spawns "

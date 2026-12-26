@@ -206,3 +206,72 @@ def events() -> list[pg.event.Event]:
             _sound.stop()  # a quick second press starts it afresh
             _sound.play()
     return waiting
+
+
+# The disasters' sounds (see DROUGHT_YEARS), heard wherever the view is, as the C++ version's: a tremor's low rumble,
+# and the crash of rocks as a crevasse opens or the land closes.
+RUMBLE_SOUND, ROCKS_SOUND = 0, 1
+_quakes: dict[int, pg.mixer.Sound] = {}
+
+
+def quake_sound(sound: int, rate: int = RATE) -> list[float]:
+    """A rumble: four seconds of deep noise, smoothed until only its lowest notes are left, under a 38 Hz tone that
+    wavers, swelling in and dying away. Rocks: two and a half seconds of falling stone, cracks of noise, each smoothed
+    by how large its stone is, dying away, thinning out as the fall ends, over a low thud."""
+    rumble = sound == RUMBLE_SOUND
+    length = 4.0 if rumble else 2.5
+    count = int(length * rate)
+    samples = [0.0] * count
+    noise = (0x7F4A7C15 + sound) & 0xFFFFFFFF
+
+    def hiss() -> float:
+        nonlocal noise
+        noise = (noise * 1664525 + 1013904223) & 0xFFFFFFFF
+        return (noise >> 8) / (1 << 24) * 2 - 1
+
+    low = lower = phase = peak = 0.0
+    cracks = []
+    if not rumble:
+        time = 0.0
+        while time < length - 0.3:
+            cracks.append((int(time * rate), 0.3 + 0.7 * abs(hiss())))
+            time += 0.01 + 0.12 * abs(hiss()) * (0.4 + time / length)
+    for index in range(count):
+        time = index / rate
+        share = time / length
+        if rumble:
+            low += (hiss() - low) * (60.0 / rate)
+            lower += (low - lower) * (90.0 / rate)
+            phase += 2 * math.pi * 38.0 * (1 + 0.08 * math.sin(2 * math.pi * 0.7 * time)) / rate
+            swell = min(1.0, time / 0.8) * (1 - share) ** 1.5 * (0.75 + 0.25 * math.sin(2 * math.pi * 2.3 * time))
+            value = swell * (40 * lower + 0.35 * math.sin(phase))
+        else:
+            grit = hiss()
+            value = 0.0
+            for start, size in cracks:
+                if index < start:
+                    break
+                since = (index - start) / rate
+                if since <= 0.25:
+                    value += size * math.exp(-since / (0.01 + 0.04 * size)) * grit
+            low += (value - low) * (2500.0 / rate)
+            phase += 2 * math.pi * 55.0 / rate
+            value = low + 0.5 * math.exp(-time / 0.4) * math.sin(phase) * min(1.0, time / 0.01)
+        samples[index] = value * max(0.0, min(1.0, time / 0.01, (length - time) / 0.05))
+        peak = max(peak, abs(value))
+    return [sample * 0.7 / peak for sample in samples] if peak > 0 else samples
+
+
+def quake_heard(sound: int) -> None:
+    """Played at once, wherever the view is; silent with no sound to be had."""
+    if _sound is None:
+        return
+    try:
+        if sound not in _quakes:
+            rate, _, channels = pg.mixer.get_init()
+            _quakes[sound] = _made(quake_sound(sound, rate), channels)
+        channel = pg.mixer.find_channel(True)
+        if channel is not None:
+            channel.play(_quakes[sound])
+    except pg.error:
+        pass

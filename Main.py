@@ -1570,6 +1570,15 @@ class BitzkeyApp:
                     size = (w, edge) if dy else (edge, h)
                     place = (left, top if dy < 0 else top + h - edge) if dy else (left if dx < 0 else left + w - edge, top)
                     surface.blit(veil(size, colour), place)
+        if self.simulation.rift:  # crevasses dark, bluer as they fill; rivers blue (see CREVASSE_YEARS)
+            w, h = max(1, math.ceil(cell_width)), max(1, math.ceil(cell_height))
+            for (x, y), opened in self.simulation.rift.items():
+                left, top = round(board.left + x * cell_width), round(board.top + y * cell_height)
+                if not reach.collidepoint((left, top)):
+                    continue
+                water = min(1.0, (self.simulation.turn - opened) / max(1, world.YEAR_LENGTH))
+                colour = (52, 110, 190) if water >= 1 else (round(22 + 10 * water), round(16 + 50 * water), round(12 + 120 * water))
+                pg.draw.rect(surface, colour, (left, top, w, h))
         for x, y in self._things_lying() if things else ():  # what lies on each square
             point = (round(board.left + (x + 0.5) * cell_width), round(board.top + (y + 0.5) * cell_height))
             if reach.collidepoint(point):
@@ -1612,7 +1621,22 @@ class BitzkeyApp:
         if self.simulation.fires.get((x, y), (0,))[0] > self.simulation.turn:
             pg.draw.circle(surface, (255, 120, 20), point, max(2, half * 7 // 10))
 
+    def _hear_disasters(self) -> None:
+        """A disaster begun since the last frame heard: a tremor rumbles, the land crashes as it opens or closes. One of a
+        world just opened is not heard. As the C++ version's."""
+        disasters = self.simulation.disasters
+        if getattr(self, "_disasters_world", None) is not self.simulation or self._disasters_heard > len(disasters):
+            self._disasters_world, self._disasters_heard = self.simulation, len(disasters)
+            return
+        new = disasters[self._disasters_heard:]
+        self._disasters_heard = len(disasters)
+        if any(d["kind"] == "tremor" for d in new):
+            Sound.quake_heard(Sound.RUMBLE_SOUND)
+        if any(d["kind"] == "crevasse" or (d["kind"] == "tremor" and d["closed"] > 0) for d in new):
+            Sound.quake_heard(Sound.ROCKS_SOUND)
+
     def _draw_world(self) -> None:
+        self._hear_disasters()
         if self.blind:  # neither map nor globe drawn, to spare the time it takes
             view = self._map_view()[0]
             text = self.small.render("BLIND: the map isn't drawn", True, (116, 139, 124))

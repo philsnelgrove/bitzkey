@@ -961,6 +961,14 @@ def world_bytes(simulation: Simulation) -> bytes:
         "fires": [[x, y, until, lighter, simulation.cooked_on.get((x, y), -world.DAY_LENGTH - 1)] for (x, y), (until, lighter) in sorted(simulation.fires.items(), key=lambda fire: (fire[0][1], fire[0][0])) if until > simulation.turn],
         "stones_scattered": simulation.stones_scattered,
         "relief": "".join(str(simulation.relief.get((x, y), 0)) for y in range(simulation.height) for x in range(simulation.width)),  # see TERRAIN_RIDGES
+        "disasters": {  # see DROUGHT_YEARS, as the C++ version saves them
+            "rift": [[y * simulation.width + x, opened] for (x, y), opened in sorted(simulation.rift.items(), key=lambda item: (item[0][1], item[0][0]))],
+            "drought_ends": simulation.drought_ends,
+            "doomed": [list(pair) for pair in simulation.doomed],
+            "toppling": [list(pair) for pair in simulation.toppling],
+            "log": [[d["kind"], d["turn"], int(d["chance"]), d["share"], d["x"], d["y"], d["length"], d["squares"], d["lost"], d["plants"], d["closed"]]
+                    for d in simulation.disasters],
+        },
         "caches": [[y * simulation.width + x, c["meat"], c["fruit"], c["maker"], 0, 0, c["turn"], int(c["watched"]), list(c["watchers"])]
                    for (x, y), c in sorted(simulation.caches.items())],  # see CACHE_SPOIL
         "piles": [[x, y, simulation.meat_piles.get((x, y), 0), simulation.fruit_piles.get((x, y), 0),
@@ -1146,6 +1154,17 @@ def _world_from(record: Mapping, numbers: _Reader, format_: int) -> Simulation:
         simulation.relief = {(index % simulation.width, index // simulation.width): int(kind) for index, kind in enumerate(relief) if kind in "12"}
         simulation.relief_grown = True
     simulation.grow_relief()  # a world saved before terrain has it now, the once, caves and all
+    disasters = record.get("disasters", {})  # none before 1.230
+    area = simulation.width * simulation.height
+    simulation.rift = {(square % simulation.width, square // simulation.width): opened for square, opened in disasters.get("rift", ()) if 0 <= square < area}
+    simulation._river_version += 1
+    simulation.drought_ends = disasters.get("drought_ends", -1)
+    simulation.doomed = [(who, when) for who, when in disasters.get("doomed", ())]
+    simulation.toppling = [(who, when) for who, when in disasters.get("toppling", ())]
+    keys = ("kind", "turn", "chance", "share", "x", "y", "length", "squares", "lost", "plants", "closed")
+    simulation.disasters = [dict(zip(keys, row)) for row in disasters.get("log", ())]
+    for d in simulation.disasters:
+        d["chance"] = bool(d["chance"])
     simulation.seeds = [(x, y, convert_v3(int(dna, 16)) if before_terrain else _genome_from(dna), generation, sown)
                         for x, y, dna, generation, sown, *_ in record["seeds"]]
     simulation.sowers = {(seed[0], seed[1], seed[4]): seed[5] for seed in record["seeds"] if len(seed) > 5}  # none in an older world
