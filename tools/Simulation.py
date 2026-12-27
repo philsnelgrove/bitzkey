@@ -635,8 +635,8 @@ WINDFALL_MEAT = 10
 # tremors a day. Each comes about once in its *_YEARS years by a draw of its own, apart from the world's (0: never by
 # chance), or when asked for, where what is not given is drawn the same way. A drought, a month long (a twelfth of the
 # year), parches dry land only: land within WATERED_REACH of the sea or a river, in any zone, grows and sprouts as ever.
-# On dry land its share (10% to 90%, fixed at its start) of the grass that would grow does not, seeds lie waiting for
-# the rain, and that share of the plants wither, each at its own turn of the month. (A year without grass anywhere
+# On dry land its share (10% to 90%, fixed at its start) of the grass that would grow does not, that share of the seeds
+# that would sprout lie waiting for the rain, and that share of the plants wither, each at its own turn of the month. (A year without grass anywhere
 # starved every world it came to.) A crevasse: the land splits along a wandering
 # north-south line, 25% to 100% of the map's height (the sea stays sea); all on it are lost; none can cross it but
 # flyers; it fills with water over a year and is then a river, crossed slowly (a step into it takes RIVER_SLOW steps of
@@ -5551,14 +5551,19 @@ class Simulation:
         """Seeds sprout once they have lain PLANT_GESTATION turns, their cell is at their temperature
         and there is room, unless they have waited SEED_VIABILITY of a year, when they are dead."""
         viable = SEED_VIABILITY * YEAR_LENGTH
-        dry = self.in_drought  # in a drought seeds on dry land lie waiting for the rain (see DROUGHT_YEARS)
+        # In a drought the drought's share of the seeds that would sprout on dry land lie waiting for the rain, each drawn
+        # apart from the world's draws (see DROUGHT_YEARS).
+        parched = self.drought_share()
+        rain = self._disaster_draw(6)
         waiting = []
-        for seed in self.seeds:
+        for index, seed in enumerate(self.seeds):
             x, y, dna, generation, sown = seed
             if self.turn - sown >= viable:
                 continue
             if (self.turn - sown >= (PLANT_GESTATION // 2 if (x, y) in self.fertilized else PLANT_GESTATION) and abs(self._climate[y] - decode_climate(dna)[0]) < 0.5
-                    and self.suits(decode_terrain(dna), (x, y)) and self._room_for_seedling((x, y)) and not (dry and not self.near_water(x, y))):
+                    and self.suits(decode_terrain(dna), (x, y)) and self._room_for_seedling((x, y))
+                    and not (parched > 0 and not self.near_water(x, y)
+                             and _DisasterStream((rain + index * 0xA24BAED4963EE407) & _MASK).unit() < parched)):
                 self._sprout(dna, (x, y), generation)
                 self.fertilized.discard((x, y))  # the bone spent on it
                 sower = self.find_agent(self.sowers.pop((x, y, sown), -1)) if SOWER_PRIDE > 0 and (x, y, sown) in self.sowers else None
