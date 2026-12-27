@@ -631,10 +631,13 @@ TOLD_MEMORY = 10
 WINDFALL_DAYS = 90.0
 WINDFALL_FRUIT = 40
 WINDFALL_MEAT = 10
-# Disasters (the user's design, 2026-12-25), droughts and crevasses lasting a year, tremors a day. Each comes about once
-# in its *_YEARS years by a draw of its own, apart from the world's (0: never by chance), or when asked for, where what
-# is not given is drawn the same way. A drought: no grass grows and no seed sprouts, and a share of the plants (10% to
-# 90%, fixed at its start) wither, each at its own turn of the year. A crevasse: the land splits along a wandering
+# Disasters (the user's design, 2026-12-25; droughts a month from 2026-12-27), crevasses lasting a year, droughts a month,
+# tremors a day. Each comes about once in its *_YEARS years by a draw of its own, apart from the world's (0: never by
+# chance), or when asked for, where what is not given is drawn the same way. A drought, a month long (a twelfth of the
+# year), parches dry land only: land within WATERED_REACH of the sea or a river, in any zone, grows and sprouts as ever.
+# On dry land its share (10% to 90%, fixed at its start) of the grass that would grow does not, seeds lie waiting for
+# the rain, and that share of the plants wither, each at its own turn of the month. (A year without grass anywhere
+# starved every world it came to.) A crevasse: the land splits along a wandering
 # north-south line, 25% to 100% of the map's height (the sea stays sea); all on it are lost; none can cross it but
 # flyers; it fills with water over a year and is then a river, crossed slowly (a step into it takes RIVER_SLOW steps of
 # its pace), its banks watered land as the sea's are (WATERED_REACH). A tremor, a day long: every crevasse and river
@@ -4866,6 +4869,12 @@ class Simulation:
     def in_drought(self) -> bool:
         return self.drought_ends > self.turn
 
+    def drought_share(self) -> float:
+        """The drought's share while one lasts, else 0."""
+        if not self.in_drought:
+            return 0.0
+        return next((disaster["share"] for disaster in reversed(self.disasters) if disaster["kind"] == "drought"), 0.0)
+
     def _disaster_draw(self, salt: int) -> int:
         return (((self.turn * 0xD1B54A32D192ED03) & _MASK) ^ (self.width * 1000003 + self.height)
                 ^ (((salt + 0x51ED * len(self.disasters)) * 0x9E3779B97F4A7C15) & _MASK))
@@ -4890,8 +4899,8 @@ class Simulation:
             squares.discard(cell)
         self.caches.pop(cell, None)
 
-    def _plants_drawn(self, share: float, draw: _DisasterStream, within: int) -> list[tuple[int, int]]:
-        plants = [agent for agent in self.living if agent.species == "plant"]
+    def _plants_drawn(self, share: float, draw: _DisasterStream, within: int, dry_only: bool = False) -> list[tuple[int, int]]:
+        plants = [agent for agent in self.living if agent.species == "plant" and not (dry_only and self.near_water(agent.x, agent.y))]
         chosen = []
         for index in range(min(round(len(plants) * share), len(plants))):  # a partial shuffle
             other = index + draw.below(len(plants) - index)
@@ -4902,9 +4911,10 @@ class Simulation:
     def start_drought(self, share: float | None = None, chance: bool = False) -> dict:
         draw = _DisasterStream(self._disaster_draw(1))
         drought = self._new_disaster("drought", chance, _checked_share(share, draw, "drought"))
-        self.doomed += self._plants_drawn(drought["share"], draw, YEAR_LENGTH)
+        month = max(1, YEAR_LENGTH // 12)
+        self.doomed += self._plants_drawn(drought["share"], draw, month, dry_only=True)  # plants by the sea or a river are spared
         self.doomed.sort(key=lambda pair: (pair[1], pair[0]), reverse=True)
-        self.drought_ends = self.turn + YEAR_LENGTH
+        self.drought_ends = self.turn + month
         self.disasters.append(drought)
         return drought
 
@@ -5044,6 +5054,7 @@ class Simulation:
     def _find_watered(self) -> None:
         """Hot land within WATERED_REACH steps of the sea, by steps across the squares (the map wraps east to west)."""
         self._watered: set[tuple[int, int]] = set()
+        self._near_water: set[tuple[int, int]] = set()  # in any zone: a drought spares it
         self._watered_rows = [0] * self.height
         self._watered_for = (WATERED_REACH, len(self.sea_map), self._river_version)
         rivers = [cell for cell in self.rift if self.river_at(*cell)]
@@ -5060,6 +5071,7 @@ class Simulation:
                 if 0 <= near[1] < self.height and near not in steps:
                     steps[near] = steps[(x, y)] + 1
                     frontier.append(near)
+        self._near_water = {cell for cell, step in steps.items() if step > 0}
         for (x, y), step in steps.items():
             if step > 0 and zone_temperature(y, self.height) == HOT:
                 self._watered.add((x, y))
@@ -5068,6 +5080,10 @@ class Simulation:
     def watered(self, x: int, y: int) -> bool:
         """Hot land near enough water: it grows grass as if medium, and can be tilled."""
         return (x, y) in self._watered
+
+    def near_water(self, x: int, y: int) -> bool:
+        """Land in any zone within WATERED_REACH steps of the sea or a river: a drought spares it (see DROUGHT_YEARS)."""
+        return (x, y) in self._near_water
 
     def growth_at(self, x: int, y: int) -> float:
         return 1.0 if (x, y) in self._watered else self._growth[y]
@@ -5415,12 +5431,10 @@ class Simulation:
         self._think_all(thinkers)
 
         self._disasters_turn()
-        if not self.in_drought:  # in a drought no seed sprouts and no grass grows (see DROUGHT_YEARS)
-            self._germinate()
+        self._germinate()
         self._wither_grass()
         whole, fraction = divmod(self.grass_regrowth, 1)
-        if not self.in_drought:
-            self._sow(int(whole) + (1 if fraction and self.random.random() < fraction else 0))
+        self._sow(int(whole) + (1 if fraction and self.random.random() < fraction else 0))
         for agent in self.agents:
             if agent.died_turn is not None and self.turn - agent.died_turn >= FRESH_KILL_TURNS:
                 agent.meat = max(0.0, agent.meat - agent.rot)  # no longer fresh by next turn: it rots
@@ -5537,13 +5551,14 @@ class Simulation:
         """Seeds sprout once they have lain PLANT_GESTATION turns, their cell is at their temperature
         and there is room, unless they have waited SEED_VIABILITY of a year, when they are dead."""
         viable = SEED_VIABILITY * YEAR_LENGTH
+        dry = self.in_drought  # in a drought seeds on dry land lie waiting for the rain (see DROUGHT_YEARS)
         waiting = []
         for seed in self.seeds:
             x, y, dna, generation, sown = seed
             if self.turn - sown >= viable:
                 continue
             if (self.turn - sown >= (PLANT_GESTATION // 2 if (x, y) in self.fertilized else PLANT_GESTATION) and abs(self._climate[y] - decode_climate(dna)[0]) < 0.5
-                    and self.suits(decode_terrain(dna), (x, y)) and self._room_for_seedling((x, y))):
+                    and self.suits(decode_terrain(dna), (x, y)) and self._room_for_seedling((x, y)) and not (dry and not self.near_water(x, y))):
                 self._sprout(dna, (x, y), generation)
                 self.fertilized.discard((x, y))  # the bone spent on it
                 sower = self.find_agent(self.sowers.pop((x, y, sown), -1)) if SOWER_PRIDE > 0 and (x, y, sown) in self.sowers else None
@@ -5565,6 +5580,10 @@ class Simulation:
         fertile = {((corpse.x + dx) % self.width, corpse.y + dy)
                    for corpse in self.agents if corpse.died_turn is not None
                    for dx in (-1, 0, 1) for dy in (-1, 0, 1) if 0 <= corpse.y + dy < self.height}
+        # In a drought, of the grass that would grow on dry land the drought's share does not (watered land grows as
+        # ever), drawn apart from the world's draws (see DROUGHT_YEARS).
+        parched = self.drought_share()
+        rain = _DisasterStream(self._disaster_draw(5))
         for _ in range(tufts):
             x = self.random.randrange(self.width)
             aim = self.random.random() * reach[-1]
@@ -5585,6 +5604,8 @@ class Simulation:
             cell = (x, y)
             if self.rift and cell in self.rift:
                 continue  # none grows in a crevasse or river
+            if parched > 0 and cell not in self._near_water and rain.unit() < parched:
+                continue
             self.grass[cell] = self.grass.get(cell, 0) + (CORPSE_FERTILITY if cell in fertile else 1)
 
     def _take_census(self) -> None:

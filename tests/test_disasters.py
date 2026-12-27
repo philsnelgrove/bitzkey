@@ -6,6 +6,7 @@ from tools.Simulation import Simulation
 import tempfile
 from pathlib import Path
 
+from tools.Genome import encode_dna
 from tools.WorldFile import load_world, save_world
 
 
@@ -37,6 +38,27 @@ class DisasterTests(unittest.TestCase):
             quake = sim.tremor(0.5)
             self.assertEqual(quake["closed"], squares)
             self.assertFalse(sim.rift)
+
+    def test_a_drought_lasts_a_month_and_spares_land_by_water(self):
+        with ShortYear():
+            sim = Simulation(40, 40, 0, 7)
+            month = max(1, world.YEAR_LENGTH // 12)  # the world sets the year from its settings
+            for x in range(20):
+                sim._add_agent(encode_dna("plant"), x * 2, 20)
+            start = sim.turn
+            plants = [a for a in sim.living if a.species == "plant"]
+            dry = [a for a in plants if not sim.near_water(a.x, a.y)]
+            drought = sim.start_drought(0.9)
+            self.assertEqual(sim.drought_ends, start + month)
+            self.assertAlmostEqual(sim.drought_share(), 0.9)
+            self.assertLessEqual(abs(len(sim.doomed) - len(dry) * 0.9), 0.5)
+            dry_ids = {a.identifier for a in dry}
+            self.assertTrue(all(identifier in dry_ids for identifier, _ in sim.doomed))
+            self.assertTrue(all(start < when <= start + month for _, when in sim.doomed))
+            sim.turn += month
+            self.assertFalse(sim.in_drought)
+            self.assertEqual(sim.drought_share(), 0.0)
+            self.assertEqual(drought["kind"], "drought")
 
     def test_shares_out_of_bounds_are_refused(self):
         sim = Simulation(20, 20, 0, 3)
